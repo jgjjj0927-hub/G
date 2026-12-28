@@ -1,0 +1,3372 @@
+вот запрос 
+Кароче помнишь же мы чит дела дали там есп и аимбот, вот есп возьми оттуда и добавь в наше меню щас которое делаем игру Shoot и там будет это всё аим есп и тд
+вот прошлвц кол с читами 
+-- Delta Executor GUI for Roblox
+-- ESP (Highlight body, team color) + Aimbot (nearest target)
+-- Team-colored bullets/tracers, dead players removed, new players added
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+
+-- ========== CONFIG ==========
+local ESP_ENABLED = false
+local AIMBOT_ENABLED = false
+local AIMBOT_KEY = Enum.KeyCode.E
+local AIMBOT_SMOOTH = 0.15
+
+-- Цвета команд
+local TEAM_COLORS = {
+    [1] = Color3.fromRGB(0, 255, 100),   -- зелёная команда
+    [2] = Color3.fromRGB(255, 50, 50),   -- красная команда
+}
+local DEFAULT_TEAM_COLOR = TEAM_COLORS[1]
+
+local function getTeamColor(player)
+    local team = player.Team
+    if team then
+        local name = team.Name:lower()
+        if name == "green" or name == "зел" or name:find("green", 1, true) or name:find("зел", 1, true) then
+            return TEAM_COLORS[1]
+        elseif name == "red" or name == "крас" or name:find("red", 1, true) or name:find("крас", 1, true) then
+            return TEAM_COLORS[2]
+        end
+    end
+    if team and team.TeamColor then
+        local c = team.TeamColor.Color
+        if c.R > c.G and c.R > c.B then
+            return TEAM_COLORS[2]
+        elseif c.G > c.R and c.G > c.B then
+            return TEAM_COLORS[1]
+        end
+    end
+    return DEFAULT_TEAM_COLOR
+end
+
+-- ========== STATE ==========
+local trackedPlayers = {} -- [player] = {highlight, billboard, healthConn, charConn}
+local playerAddedConn = nil
+local aimbotConnection = nil
+local gui = nil
+local tracerConnections = {}
+
+-- ========== ESP ==========
+local function removeESPForPlayer(player)
+    local data = trackedPlayers[player]
+    if not data then return end
+    if data.healthConn then data.healthConn:Disconnect() end
+    if data.charConn then data.charConn:Disconnect() end
+    if data.highlight then data.highlight:Destroy() end
+    if data.billboard then data.billboard:Destroy() end
+    trackedPlayers[player] = nil
+end
+
+local function addESPForCharacter(player, char)
+    if not ESP_ENABLED then return end
+    if player == LocalPlayer then return end
+    if not char then return end
+
+    if trackedPlayers[player] then
+        removeESPForPlayer(player)
+    end
+
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    local humanoid = char:FindFirstChild("Humanoid")
+    if not hrp or not humanoid then return end
+
+    local teamColor = getTeamColor(player)
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "DeltaESP_" .. player.Name
+    highlight.Adornee = char
+    highlight.FillColor = teamColor
+    highlight.OutlineColor = teamColor
+    highlight.FillTransparency = 0.65
+    highlight.OutlineTransparency = 0
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Parent = char
+
+    local billboard = Instance.new("BillboardGui")
+    billboard.Name = "DeltaESPInfo_" .. player.Name
+    billboard.Size = UDim2.new(0, 50, 0, 16)
+    billboard.StudsOffset = Vector3.new(0, 2.5, 0)
+    billboard.AlwaysOnTop = true
+    billboard.Parent = hrp
+
+    local healthLabel = Instance.new("TextLabel")
+    healthLabel.Size = UDim2.new(1, 0, 1, 0)
+    healthLabel.BackgroundTransparency = 1
+    healthLabel.Text = tostring(math.floor(humanoid.Health))
+    healthLabel.TextColor3 = teamColor
+    healthLabel.TextStrokeTransparency = 0
+    healthLabel.TextScaled = true
+    healthLabel.Font = Enum.Font.GothamBold
+    healthLabel.Parent = billboard
+
+    local data = {
+        highlight = highlight,
+        billboard = billboard,
+        healthConn = nil,
+        charConn = nil,
+    }
+    trackedPlayers[player] = data
+
+    local function onHealthChanged(hp)
+        if hp <= 0 then
+            removeESPForPlayer(player)
+            return
+        end
+        healthLabel.Text = tostring(math.floor(hp))
+    end
+
+    data.healthConn = humanoid.HealthChanged:Connect(onHealthChanged)
+
+    if humanoid.Health <= 0 then
+        removeESPForPlayer(player)
+        return
+    end
+
+    data.charConn = player.CharacterAdded:Connect(function(newChar)
+        task.wait(0.3)
+        if ESP_ENABLED then
+            addESPForCharacter(player, newChar)
+        end
+    end)
+end
+
+local function attachPlayer(player)
+    if player == LocalPlayer then return end
+    if trackedPlayers[player] then return end
+
+    if player.Character then
+        task.wait(0.3)
+        if ESP_ENABLED then
+            addESPForCharacter(player, player.Character)
+        end
+    end
+
+    if not trackedPlayers[player] then
+        local charConn = player.CharacterAdded:Connect(function(char)
+            task.wait(0.3)
+            if ESP_ENABLED then
+                addESPForCharacter(player, char)
+            end
+        end)
+        trackedPlayers[player] = { charConn = charConn }
+    end
+end
+
+local function enableESP()
+    if ESP_ENABLED then return end
+    ESP_ENABLED = true
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        attachPlayer(player)
+    end
+
+    playerAddedConn = Players.PlayerAdded:Connect(function(player)
+        attachPlayer(player)
+    end)
+end
+
+local function disableESP()
+    ESP_ENABLED = false
+
+    if playerAddedConn then
+        playerAddedConn:Disconnect()
+        playerAddedConn = nil
+    end
+
+    for player, data in pairs(trackedPlayers) do
+        if data.healthConn then data.healthConn:Disconnect() end
+        if data.charConn then data.charConn:Disconnect() end
+        if data.highlight then data.highlight:Destroy() end
+        if data.billboard then data.billboard:Destroy() end
+    end
+    trackedPlayers = {}
+end
+
+-- ========== ТРАССЕРЫ ПУЛЬ / ВЫСТРЕЛОВ ==========
+local function createTracer(origin, target, color)
+    local distance = (target - origin).Magnitude
+    if distance < 1 then return end
+
+    local part = Instance.new("Part")
+    part.Name = "DeltaTracer"
+    part.Anchored = true
+    part.CanCollide = false
+    part.CanQuery = false
+    part.CanTouch = false
+    part.Material = Enum.Material.Neon
+    part.Color = color
+    part.Transparency = 0.3
+    part.Size = Vector3.new(0.15, 0.15, distance)
+
+    local mid = (origin + target) / 2
+    part.CFrame = CFrame.new(mid, target)
+    part.Parent = Workspace
+
+    task.delay(0.25, function()
+        if part and part.Parent then
+            part:Destroy()
+        end
+    end)
+end
+
+local function hookProjectiles()
+    local conn = Workspace.DescendantAdded:Connect(function(desc)
+        if not ESP_ENABLED then return end
+        if desc:IsA("BasePart") then
+            local name = desc.Name:lower()
+            if name:find("bullet", 1, true) or name:find("projectile", 1, true) or name:find("shot", 1, true) or name:find("tracer", 1, true) then
+                local color = DEFAULT_TEAM_COLOR
+                local parent = desc.Parent
+                if parent then
+                    local owner = nil
+                    if parent:IsA("Model") and parent:FindFirstChildOfClass("Humanoid") then
+                        owner = Players:GetPlayerFromCharacter(parent)
+                    elseif parent:IsA("Folder") then
+                        for _, p in ipairs(Players:GetPlayers()) do
+                            if parent.Name:find(p.Name, 1, true) then
+                                owner = p
+                                break
+                            end
+                        end
+                    end
+                    if owner then
+                        color = getTeamColor(owner)
+                    end
+                end
+
+                createTracer(Camera.CFrame.Position, desc.Position, color)
+                desc.Color = color
+                desc.Material = Enum.Material.Neon
+            end
+        end
+    end)
+    table.insert(tracerConnections, conn)
+
+    local shotConn = Workspace.DescendantAdded:Connect(function(desc)
+        if not ESP_ENABLED then return end
+        if desc:IsA("Sound") and desc.Name:lower():find("shot", 1, true) then
+            local parent = desc.Parent
+            local owner = nil
+            if parent and parent:IsA("Model") then
+                owner = Players:GetPlayerFromCharacter(parent)
+            end
+            local color = owner and getTeamColor(owner) or DEFAULT_TEAM_COLOR
+
+            local targetPos = Camera.CFrame.Position
+            if parent then
+                if parent:IsA("BasePart") then
+                    targetPos = parent.Position
+                elseif parent:IsA("Model") then
+                    local p = parent:FindFirstChildWhichIsA("BasePart")
+                    if p then targetPos = p.Position end
+                end
+            end
+            createTracer(Camera.CFrame.Position, targetPos, color)
+        end
+    end)
+    table.insert(tracerConnections, shotConn)
+end
+
+local function unhookProjectiles()
+    for _, conn in ipairs(tracerConnections) do
+        if conn then conn:Disconnect() end
+    end
+    tracerConnections = {}
+end
+
+-- ========== AIMBOT ==========
+local function getNearestTarget()
+    local nearest = nil
+    local shortestDist = math.huge
+    local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    local myPos = myRoot and myRoot.Position or Camera.CFrame.Position
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character then
+            local hrp = player.Character:FindFirstChild("HumanoidRootPart")
+            local humanoid = player.Character:FindFirstChild("Humanoid")
+            if hrp and humanoid and humanoid.Health > 0 then
+                local dist = (hrp.Position - myPos).Magnitude
+                if dist < shortestDist then
+                    shortestDist = dist
+                    nearest = hrp
+                end
+            end
+        end
+    end
+
+    return nearest
+end
+
+local function aimAt(target)
+    local screenPos = Camera:WorldToScreenPoint(target.Position)
+    local center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+    local targetPos = Vector2.new(screenPos.X, screenPos.Y)
+
+    local delta = (targetPos - center) * AIMBOT_SMOOTH
+
+    local yaw = math.rad(delta.X)
+    local pitch = math.rad(-delta.Y)
+    Camera.CFrame = CFrame.new(Camera.CFrame.Position) * CFrame.Angles(pitch, yaw, 0)
+end
+
+local function enableAimbot()
+    if AIMBOT_ENABLED then return end
+    AIMBOT_ENABLED = true
+
+    aimbotConnection = RunService.RenderStepped:Connect(function()
+        if not AIMBOT_ENABLED then return end
+        if UserInputService:IsKeyDown(AIMBOT_KEY) then
+            local target = getNearestTarget()
+            if target then
+                aimAt(target)
+            end
+        end
+    end)
+end
+
+local function disableAimbot()
+    AIMBOT_ENABLED = false
+    if aimbotConnection then
+        aimbotConnection:Disconnect()
+        aimbotConnection = nil
+    end
+end
+
+-- ========== GUI ==========
+local function createGUI()
+    gui = Instance.new("ScreenGui")
+    gui.Name = "DeltaGUI"
+    gui.ResetOnSpawn = false
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+    local main = Instance.new("Frame")
+    main.Name = "MainFrame"
+    main.Size = UDim2.new(0, 260, 0, 320)
+    main.Position = UDim2.new(0.5, -130, 0.5, -160)
+    main.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
+    main.BorderSizePixel = 0
+    main.Active = true
+    main.Draggable = true
+    main.Parent = gui
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 10)
+    corner.Parent = main
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Color3.fromRGB(0, 255, 100)
+    stroke.Thickness = 1.5
+    stroke.Parent = main
+
+    local titleBar = Instance.new("Frame")
+    titleBar.Name = "TitleBar"
+    titleBar.Size = UDim2.new(1, 0, 0, 40)
+    titleBar.BackgroundColor3 = Color3.fromRGB(30, 30, 38)
+    titleBar.BorderSizePixel = 0
+    titleBar.Parent = main
+
+    local titleCorner = Instance.new("UICorner")
+    titleCorner.CornerRadius = UDim.new(0, 10)
+    titleCorner.Parent = titleBar
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -80, 1, 0)
+    title.Position = UDim2.new(0, 12, 0, 0)
+    title.BackgroundTransparency = 1
+    title.Text = "worm shadow 🪱"
+    title.TextColor3 = Color3.fromRGB(0, 255, 100)
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 16
+    title.Parent = titleBar
+
+    local minimizeBtn = Instance.new("TextButton")
+    minimizeBtn.Size = UDim2.new(0, 32, 0, 32)
+    minimizeBtn.Position = UDim2.new(1, -76, 0, 4)
+    minimizeBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+    minimizeBtn.Text = "−"
+    minimizeBtn.TextColor3 = Color3.fromRGB(255, 200, 0)
+    minimizeBtn.Font = Enum.Font.GothamBold
+    minimizeBtn.TextSize = 20
+    minimizeBtn.BorderSizePixel = 0
+    minimizeBtn.Parent = titleBar
+
+    local minCorner = Instance.new("UICorner")
+    minCorner.CornerRadius = UDim.new(0, 6)
+    minCorner.Parent = minimizeBtn
+
+    local closeBtn = Instance.new("TextButton")
+    closeBtn.Size = UDim2.new(0, 32, 0, 32)
+    closeBtn.Position = UDim2.new(1, -38, 0, 4)
+    closeBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+    closeBtn.Text = "×"
+    closeBtn.TextColor3 = Color3.fromRGB(255, 80, 80)
+    closeBtn.Font = Enum.Font.GothamBold
+    closeBtn.TextSize = 22
+    closeBtn.BorderSizePixel = 0
+    closeBtn.Parent = titleBar
+
+    local closeCorner = Instance.new("UICorner")
+    closeCorner.CornerRadius = UDim.new(0, 6)
+    closeCorner.Parent = closeBtn
+
+    local content = Instance.new("Frame")
+    content.Name = "Content"
+    content.Size = UDim2.new(1, -20, 1, -60)
+    content.Position = UDim2.new(0, 10, 0, 50)
+    content.BackgroundTransparency = 1
+    content.Parent = main
+
+    local function createToggle(labelText, initialState, onToggle)
+        local row = Instance.new("Frame")
+        row.Size = UDim2.new(1, 0, 0, 50)
+        row.BackgroundColor3 = Color3.fromRGB(30, 30, 38)
+        row.BorderSizePixel = 0
+        row.Parent = content
+
+        local rowCorner = Instance.new("UICorner")
+        rowCorner.CornerRadius = UDim.new(0, 8)
+        rowCorner.Parent = row
+
+        local label = Instance.new("TextLabel")
+        label.Size = UDim2.new(1, -80, 1, 0)
+        label.Position = UDim2.new(0, 12, 0, 0)
+        label.BackgroundTransparency = 1
+        label.Text = labelText
+        label.TextColor3 = Color3.fromRGB(220, 220, 230)
+        label.TextXAlignment = Enum.TextXAlignment.Left
+        label.Font = Enum.Font.Gotham
+        label.TextSize = 14
+        label.Parent = row
+
+        local toggleBtn = Instance.new("TextButton")
+        toggleBtn.Size = UDim2.new(0, 60, 0, 28)
+        toggleBtn.Position = UDim2.new(1, -70, 0.5, -14)
+        toggleBtn.BackgroundColor3 = initialState and Color3.fromRGB(0, 200, 80) or Color3.fromRGB(60, 60, 70)
+        toggleBtn.Text = initialState and "ON" or "OFF"
+        toggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        toggleBtn.Font = Enum.Font.GothamBold
+        toggleBtn.TextSize = 13
+        toggleBtn.BorderSizePixel = 0
+        toggleBtn.Parent = row
+
+        local btnCorner = Instance.new("UICorner")
+        btnCorner.CornerRadius = UDim.new(0, 6)
+        btnCorner.Parent = toggleBtn
+
+        local state = initialState
+        toggleBtn.MouseButton1Click:Connect(function()
+            state = not state
+            toggleBtn.Text = state and "ON" or "OFF"
+            toggleBtn.BackgroundColor3 = state and Color3.fromRGB(0, 200, 80) or Color3.fromRGB(60, 60, 70)
+            onToggle(state)
+        end)
+
+        return row
+    end
+
+    local espRow = createToggle("ESP", ESP_ENABLED, function(state)
+        if state then
+            enableESP()
+            hookProjectiles()
+        else
+            disableESP()
+            unhookProjectiles()
+        end
+    end)
+    espRow.Position = UDim2.new(0, 0, 0, 0)
+
+    local aimRow = createToggle("Aimbot", AIMBOT_ENABLED, function(state)
+        if state then enableAimbot() else disableAimbot() end
+    end)
+    aimRow.Position = UDim2.new(0, 0, 0, 60)
+
+    local info = Instance.new("TextLabel")
+    info.Size = UDim2.new(1, 0, 0, 40)
+    info.Position = UDim2.new(0, 0, 0, 125)
+    info.BackgroundTransparency = 1
+    info.Text = "Aimbot key: E   |   Smooth: 0.15"
+    info.TextColor3 = Color3.fromRGB(150, 150, 160)
+    info.Font = Enum.Font.Gotham
+    info.TextSize = 12
+    info.TextXAlignment = Enum.TextXAlignment.Left
+    info.Parent = content
+
+    local minimized = false
+    minimizeBtn.MouseButton1Click:Connect(function()
+        minimized = not minimized
+        if minimized then
+            content.Visible = false
+            main.Size = UDim2.new(0, 260, 0, 44)
+            minimizeBtn.Text = "+"
+        else
+            content.Visible = true
+            main.Size = UDim2.new(0, 260, 0, 320)
+            minimizeBtn.Text = "−"
+        end
+    end)
+
+    closeBtn.MouseButton1Click:Connect(function()
+        if not gui then return end
+        disableESP()
+        disableAimbot()
+        unhookProjectiles()
+        gui:Destroy()
+        gui = nil
+    end)
+end
+
+-- ========== INIT ==========
+createGUI()
+
+вот код меню (полный но не тот)
+-- worm shadow MEGA GUI v7
+-- 14 игр + универсальные
+-- Серо-чёрная тема, компактное меню
+-- by @poccu52 telegram
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+
+-- ========== СОСТОЯНИЕ ==========
+local state = {
+    esp = false, aimbot = false, fly = false, noclip = false,
+    speed = false, jump = false, infJump = false, godmode = false,
+    fullbright = false, noFog = false, autoWin = false,
+    antiAFK = false, autoFarmMM2 = false, autoFarmBF = false,
+    reach = false, xray = false, killOnClick = false,
+    bypassDoors = false, autoFarmBH = false, autoKillBH = false,
+    invisible = false, ghostMode = false, autoHeal = false,
+    autoCollect = false, autoDeliver = false, autoRob = false,
+    autoArrest = false, autoEscape = false,
+    speedValue = 50, jumpValue = 100, reachValue = 25, flySpeed = 50,
+    aimbotSmooth = 0.15, espColor = Color3.fromRGB(160, 160, 160),
+    aimbotFOV = 120,
+    autoFarmJB = false, autoFarmAdopt = false,
+    autoFarmPiggy = false, autoFarmDoors = false,
+}
+
+local gui, main, content, tabBar, scroll
+local tabContents = {}
+local activeTab = nil
+local connections = {}
+local highlights = {}
+local sliderConns = {}
+local espPlayerAddedConn = nil
+local bypassConn = nil
+local killClickConn = nil
+local bhFarmConn = nil
+local bhAutoKillConn = nil
+local aimbotConn = nil
+local aimbotKey1 = nil
+local aimbotKey2 = nil
+local aimbotKeyDown = false
+local aimbotCircle = nil
+
+-- ========== ХЕЛПЕРЫ ==========
+local function addConn(c) table.insert(connections, c); return c end
+
+local function clearConns()
+    for _, c in ipairs(connections) do
+        if c then c:Disconnect() end
+    end
+    connections = {}
+    for k, c in pairs(connections) do
+        if type(k) == "string" and c and c.Disconnect then
+            c:Disconnect()
+        end
+    end
+    espPlayerAddedConn = nil
+    bypassConn = nil
+    killClickConn = nil
+    bhFarmConn = nil
+    bhAutoKillConn = nil
+    aimbotConn = nil
+    aimbotKey1 = nil
+    aimbotKey2 = nil
+    aimbotKeyDown = false
+end
+
+local function getChar() return LocalPlayer.Character end
+local function getHRP() local c = getChar(); return c and c:FindFirstChild("HumanoidRootPart") end
+local function getHum() local c = getChar(); return c and c:FindFirstChildOfClass("Humanoid") end
+
+local function isEnemy(player)
+    if player == LocalPlayer then return false end
+    if not player.Character then return false end
+    local hum = player.Character:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then return false end
+    -- Если есть команды — проверяем
+    if LocalPlayer.Team and player.Team then
+        return LocalPlayer.Team ~= player.Team
+    end
+    -- Если команд нет — все враги
+    return true
+end
+
+-- ========== ESP ==========
+local function updateESP()
+    for _, h in pairs(highlights) do h:Destroy() end
+    highlights = {}
+    if not state.esp then return end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character then
+            local hl = Instance.new("Highlight")
+            hl.Adornee = p.Character
+            hl.FillColor = state.espColor
+            hl.OutlineColor = state.espColor
+            hl.FillTransparency = 0.65
+            hl.OutlineTransparency = 0
+            hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+            hl.Parent = p.Character
+            highlights[p] = hl
+        end
+    end
+end
+
+local function toggleESP(v)
+    state.esp = v
+    updateESP()
+    if v then
+        if espPlayerAddedConn then return end
+        espPlayerAddedConn = addConn(Players.PlayerAdded:Connect(function(p)
+            addConn(p.CharacterAdded:Connect(function()
+                task.wait(0.3)
+                updateESP()
+            end))
+        end))
+    elseif espPlayerAddedConn then
+        espPlayerAddedConn:Disconnect()
+        espPlayerAddedConn = nil
+    end
+end
+
+-- ========== АИМБОТ ==========
+local function createAimbotCircle()
+    if aimbotCircle then aimbotCircle:Destroy() end
+    aimbotCircle = Instance.new("Frame")
+    aimbotCircle.Name = "AimbotCircle"
+    aimbotCircle.Size = UDim2.new(0, 6, 0, 6)
+    aimbotCircle.Position = UDim2.new(0.5, -3, 0.5, -3)
+    aimbotCircle.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    aimbotCircle.BackgroundTransparency = 0.2
+    aimbotCircle.BorderSizePixel = 0
+    aimbotCircle.ZIndex = 999
+    aimbotCircle.Parent = gui
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(1, 0)
+    c.Parent = aimbotCircle
+    return aimbotCircle
+end
+
+local function hasLineOfSight(targetHRP)
+    local myHRP = getHRP()
+    if not myHRP then return false end
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = { getChar(), targetHRP.Parent }
+    local result = Workspace:Raycast(myHRP.Position, targetHRP.Position - myHRP.Position, params)
+    return result == nil
+end
+
+local function getNearestVisibleEnemy()
+    local nearest, best = nil, math.huge
+    local myHRP = getHRP()
+    if not myHRP then return nil end
+    local myPos = myHRP.Position
+    local center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+
+    for _, p in ipairs(Players:GetPlayers()) do
+        if isEnemy(p) then
+            local hrp = p.Character:FindFirstChild("HumanoidRootPart")
+            local hum = p.Character:FindFirstChildOfClass("Humanoid")
+            if hrp and hum and hum.Health > 0 then
+                -- проверка видимости
+                local params = RaycastParams.new()
+                params.FilterType = Enum.RaycastFilterType.Exclude
+                params.FilterDescendantsInstances = { getChar(), p.Character }
+                local dir = hrp.Position - myPos
+                local ray = Workspace:Raycast(myPos, dir, params)
+                if ray == nil then
+                    local sp, onScreen = Camera:WorldToScreenPoint(hrp.Position)
+                    if onScreen and sp.Z > 0 then
+                        -- проверка FOV
+                        local screenPos = Vector2.new(sp.X, sp.Y)
+                        local distToCenter = (screenPos - center).Magnitude
+                        if distToCenter <= state.aimbotFOV then
+                            local d = dir.Magnitude
+                            if d < best then
+                                best = d
+                                nearest = hrp
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return nearest
+end
+
+local function aimAt(target)
+    local sp, onScreen = Camera:WorldToScreenPoint(target.Position)
+    if not onScreen or sp.Z <= 0 then return end
+    local c = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
+    local d = (Vector2.new(sp.X, sp.Y) - c) * state.aimbotSmooth
+    local yaw = math.rad(d.X)
+    local pitch = math.rad(-d.Y)
+    local cf = Camera.CFrame
+    Camera.CFrame = CFrame.new(cf.Position) * CFrame.Angles(0, -yaw, 0) * CFrame.Angles(pitch, 0, 0)
+end
+
+local function toggleAimbot(v)
+    state.aimbot = v
+    if v then
+        if not aimbotCircle then createAimbotCircle() end
+        if aimbotCircle then aimbotCircle.Visible = true end
+        if aimbotConn then return end
+        aimbotKey1 = addConn(UserInputService.InputBegan:Connect(function(input, gp)
+            if gp then return end
+            if input.KeyCode == Enum.KeyCode.E then
+                aimbotKeyDown = true
+            end
+        end))
+        aimbotKey2 = addConn(UserInputService.InputEnded:Connect(function(input, gp)
+            if input.KeyCode == Enum.KeyCode.E then
+                aimbotKeyDown = false
+            end
+        end))
+        aimbotConn = addConn(RunService.RenderStepped:Connect(function()
+            if not state.aimbot then return end
+            if not aimbotKeyDown then return end
+            local t = getNearestVisibleEnemy()
+            if t then aimAt(t) end
+        end))
+    else
+        if aimbotConn then aimbotConn:Disconnect(); aimbotConn = nil end
+        if aimbotKey1 then aimbotKey1:Disconnect(); aimbotKey1 = nil end
+        if aimbotKey2 then aimbotKey2:Disconnect(); aimbotKey2 = nil end
+        aimbotKeyDown = false
+        if aimbotCircle then aimbotCircle.Visible = false end
+    end
+end
+
+-- ========== ПОЛЁТ ==========
+local function toggleFly(v)
+    state.fly = v
+    if v then
+        if connections._fly then return end
+        local hrp, hum = getHRP(), getHum()
+        if not hrp or not hum then return end
+        local bv = hrp:FindFirstChild("FlyBV") or Instance.new("BodyVelocity")
+        bv.Name = "FlyBV"
+        bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+        bv.Velocity = Vector3.zero
+        bv.Parent = hrp
+        connections._fly = addConn(RunService.RenderStepped:Connect(function()
+            if not state.fly then bv:Destroy(); return end
+            local dir = Vector3.zero
+            if UserInputService:IsKeyDown(Enum.KeyCode.W) then dir += Camera.CFrame.LookVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.S) then dir -= Camera.CFrame.LookVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.A) then dir -= Camera.CFrame.RightVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.D) then dir += Camera.CFrame.RightVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.new(0,1,0) end
+            if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.new(0,1,0) end
+            bv.Velocity = dir * state.flySpeed
+        end))
+    else
+        local hrp = getHRP()
+        if hrp then local bv = hrp:FindFirstChild("FlyBV"); if bv then bv:Destroy() end end
+        if connections._fly then connections._fly:Disconnect(); connections._fly = nil end
+    end
+end
+
+-- ========== NOCLIP ==========
+local function toggleNoclip(v)
+    state.noclip = v
+    if v then
+        if connections._noclip then return end
+        connections._noclip = addConn(RunService.Stepped:Connect(function()
+            if state.noclip then
+                local c = getChar()
+                if c then
+                    for _, p in ipairs(c:GetDescendants()) do
+                        if p:IsA("BasePart") then p.CanCollide = false end
+                    end
+                end
+            end
+        end))
+    else
+        if connections._noclip then connections._noclip:Disconnect(); connections._noclip = nil end
+        local c = getChar()
+        if c then
+            for _, p in ipairs(c:GetDescendants()) do
+                if p:IsA("BasePart") then p.CanCollide = true end
+            end
+        end
+    end
+end
+
+-- ========== СКОРОСТЬ ==========
+local function toggleSpeed(v)
+    state.speed = v
+    if v then
+        if connections._speed then return end
+        connections._speed = addConn(RunService.Heartbeat:Connect(function()
+            if state.speed then local h = getHum(); if h then h.WalkSpeed = state.speedValue end end
+        end))
+    else
+        if connections._speed then connections._speed:Disconnect(); connections._speed = nil end
+        local h = getHum(); if h then h.WalkSpeed = 16 end
+    end
+end
+
+-- ========== ПРЫЖОК ==========
+local function toggleJump(v)
+    state.jump = v
+    local h = getHum(); if h then h.JumpPower = v and state.jumpValue or 50 end
+end
+
+local function toggleInfJump(v)
+    state.infJump = v
+    if v then
+        if connections._infjump then return end
+        connections._infjump = addConn(UserInputService.JumpRequest:Connect(function()
+            if state.infJump then local h = getHum(); if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end end
+        end))
+    elseif connections._infjump then connections._infjump:Disconnect(); connections._infjump = nil end
+end
+
+-- ========== БЕССМЕРТИЕ ==========
+local function toggleGod(v)
+    state.godmode = v
+    if v then
+        if connections._god then return end
+        connections._god = addConn(RunService.Heartbeat:Connect(function()
+            if state.godmode then local h = getHum(); if h then h.Health = h.MaxHealth end end
+        end))
+    elseif connections._god then connections._god:Disconnect(); connections._god = nil end
+end
+
+-- ========== ЯРКОСТЬ / ТУМАН ==========
+local function toggleFullbright(v)
+    state.fullbright = v
+    Lighting.Brightness = v and 5 or 1
+    Lighting.ClockTime = v and 12 or 14
+    Lighting.Ambient = v and Color3.fromRGB(255,255,255) or Color3.fromRGB(70,70,70)
+end
+
+local function toggleNoFog(v)
+    state.noFog = v
+    Lighting.FogEnd = v and 1e6 or 100
+    Lighting.FogStart = v and 1e6 or 0
+end
+
+-- ========== УБИТЬ ВСЕХ / ТП ВСЕХ ==========
+local function killAll()
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character then
+            local h = p.Character:FindFirstChildOfClass("Humanoid")
+            if h then h.Health = 0 end
+        end
+    end
+end
+
+local function tpAll()
+    local hrp = getHRP(); if not hrp then return end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character then
+            local phrp = p.Character:FindFirstChild("HumanoidRootPart")
+            if phrp then phrp.CFrame = hrp.CFrame end
+        end
+    end
+end
+
+-- ========== ДАЛЬНИЙ УДАР ==========
+local function toggleReach(v)
+    state.reach = v
+    if v then
+        if connections._reach then return end
+        connections._reach = addConn(RunService.Stepped:Connect(function()
+            if state.reach then
+                local c = getChar()
+                if c then
+                    for _, p in ipairs(c:GetDescendants()) do
+                        if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then
+                            p.Size = Vector3.new(state.reachValue, state.reachValue, state.reachValue)
+                        end
+                    end
+                end
+            end
+        end))
+    else
+        if connections._reach then connections._reach:Disconnect(); connections._reach = nil end
+        local c = getChar()
+        if c then
+            for _, p in ipairs(c:GetDescendants()) do
+                if p:IsA("BasePart") then p.Size = Vector3.new(1, 1, 1) end
+            end
+        end
+    end
+end
+
+-- ========== АНТИ-АФК ==========
+local function toggleAntiAfk(v)
+    state.antiAfk = v
+    if v then
+        if connections._afk then return end
+        connections._afk = addConn(LocalPlayer.Idled:Connect(function()
+            local vu = game:GetService("VirtualUser")
+            vu:CaptureController()
+            vu:ClickButton2(Vector2.new())
+        end))
+    elseif connections._afk then connections._afk:Disconnect(); connections._afk = nil end
+end
+
+-- ========== XRAY ==========
+local function toggleXray(v)
+    state.xray = v
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then
+            p.LocalTransparencyModifier = v and 0.9 or 0
+        end
+    end
+end
+
+-- ========== УБИЙСТВО КЛИКОМ ==========
+local function toggleKillOnClick(v)
+    state.killOnClick = v
+    if v then
+        if killClickConn then return end
+        killClickConn = addConn(UserInputService.InputBegan:Connect(function(input, gp)
+            if gp then return end
+            if not state.killOnClick then return end
+            if input.UserInputType == Enum.UserInputType.MouseButton1 then
+                local mouse = LocalPlayer:GetMouse()
+                local target = mouse.Target
+                if target then
+                    local model = target:FindFirstAncestorOfClass("Model")
+                    if model then
+                        local hum = model:FindFirstChildOfClass("Humanoid")
+                        if hum and hum.Health > 0 then
+                            local owner = Players:GetPlayerFromCharacter(model)
+                            if owner and owner ~= LocalPlayer then
+                                hum.Health = 0
+                            end
+                        end
+                    end
+                end
+            end
+        end))
+    elseif killClickConn then
+        killClickConn:Disconnect()
+        killClickConn = nil
+    end
+end
+
+-- ========== ФУНКЦИИ ИГР ==========
+local function mm2KillAll() killAll() end
+local function mm2TPGun()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and (p.Name:lower():find("gun") or p.Name:lower():find("knife")) then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p.Position) end; break
+        end
+    end
+end
+local function mm2AutoFarm(v)
+    state.autoFarmMM2 = v
+    if v then
+        addConn(RunService.Heartbeat:Connect(function()
+            if state.autoFarmMM2 then mm2TPGun() end
+        end))
+    end
+end
+
+local function tohSkip()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and p.Name:lower():find("finish") then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p.Position + Vector3.new(0, 5, 0)) end; break
+        end
+    end
+end
+local function tohAutoWin(v)
+    state.autoWin = v
+    if v then
+        if connections._toh then return end
+        connections._toh = addConn(RunService.Heartbeat:Connect(function()
+            if state.autoWin then tohSkip() end
+        end))
+    elseif connections._toh then connections._toh:Disconnect(); connections._toh = nil end
+end
+
+local function jbTPPolice()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and p.Name:lower():find("police") then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p.Position) end; break
+        end
+    end
+end
+local function jbTPBank()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and p.Name:lower():find("bank") then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p.Position) end; break
+        end
+    end
+end
+local function jbAutoFarm(v)
+    state.autoFarmJB = v
+    if v then
+        addConn(RunService.Heartbeat:Connect(function()
+            if state.autoFarmJB then jbTPBank() end
+        end))
+    end
+end
+
+local function adoptTPPet()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("Model") and p:FindFirstChildOfClass("Humanoid") and p ~= getChar() then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p:GetPivot().Position) end; break
+        end
+    end
+end
+local function adoptAutoFarm(v)
+    state.autoFarmAdopt = v
+    if v then
+        addConn(RunService.Heartbeat:Connect(function()
+            if state.autoFarmAdopt then adoptTPPet() end
+        end))
+    end
+end
+
+local function bfTPIsland()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and p.Name:lower():find("island") then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p.Position) end; break
+        end
+    end
+end
+local function bfAutoFarm(v)
+    state.autoFarmBF = v
+    if v then
+        addConn(RunService.Heartbeat:Connect(function()
+            if state.autoFarmBF then
+                for _, p in ipairs(Workspace:GetDescendants()) do
+                    if p:IsA("Model") and p:FindFirstChildOfClass("Humanoid") and p ~= getChar() then
+                        local hrp = getHRP()
+                        if hrp then hrp.CFrame = CFrame.new(p:GetPivot().Position) end
+                        break
+                    end
+                end
+            end
+        end))
+    end
+end
+
+local function piggyTPExit()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and p.Name:lower():find("exit") then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p.Position) end; break
+        end
+    end
+end
+
+local function doorsTPExit()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and p.Name:lower():find("door") then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p.Position) end; break
+        end
+    end
+end
+
+-- ========== БРУКХЕЙВЕН ==========
+local function bhTPHouse()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and p.Name:lower():find("house") then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p.Position) end; break
+        end
+    end
+end
+local function bhTPVIP()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and (p.Name:lower():find("vip") or p.Name:lower():find("premium")) then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p.Position) end; break
+        end
+    end
+end
+local function bhTPBank()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and p.Name:lower():find("bank") then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p.Position) end; break
+        end
+    end
+end
+local function bhTPStore()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and (p.Name:lower():find("store") or p.Name:lower():find("shop")) then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p.Position) end; break
+        end
+    end
+end
+local function toggleBypassDoors(v)
+    state.bypassDoors = v
+    if v then
+        if bypassConn then return end
+        bypassConn = addConn(RunService.Stepped:Connect(function()
+            if state.bypassDoors then
+                for _, p in ipairs(Workspace:GetDescendants()) do
+                    if p:IsA("BasePart") and (p.Name:lower():find("door") or p.Name:lower():find("barrier") or p.Name:lower():find("wall") or p.Name:lower():find("gate")) then
+                        p.CanCollide = false
+                    end
+                end
+            end
+        end))
+    elseif bypassConn then
+        bypassConn:Disconnect()
+        bypassConn = nil
+    end
+end
+local function bhAutoFarm(v)
+    state.autoFarmBH = v
+    if v then
+        if bhFarmConn then return end
+        bhFarmConn = addConn(RunService.Heartbeat:Connect(function()
+            if state.autoFarmBH then
+                for _, p in ipairs(Workspace:GetDescendants()) do
+                    if p:IsA("BasePart") and (p.Name:lower():find("money") or p.Name:lower():find("cash") or p.Name:lower():find("coin")) then
+                        local hrp = getHRP()
+                        if hrp then hrp.CFrame = CFrame.new(p.Position) end
+                        break
+                    end
+                end
+            end
+        end))
+    elseif bhFarmConn then
+        bhFarmConn:Disconnect()
+        bhFarmConn = nil
+    end
+end
+local function bhAutoKill(v)
+    state.autoKillBH = v
+    if v then
+        if bhAutoKillConn then return end
+        bhAutoKillConn = addConn(RunService.Heartbeat:Connect(function()
+            if state.autoKillBH then
+                for _, p in ipairs(Players:GetPlayers()) do
+                    if p ~= LocalPlayer and p.Character then
+                        local hrp = p.Character:FindFirstChild("HumanoidRootPart")
+                        local hum = p.Character:FindFirstChildOfClass("Humanoid")
+                        if hrp and hum and hum.Health > 0 then
+                            local myHrp = getHRP()
+                            if myHrp then
+                                myHrp.CFrame = CFrame.new(hrp.Position)
+                                hum.Health = 0
+                            end
+                        end
+                    end
+                end
+            end
+        end))
+    elseif bhAutoKillConn then
+        bhAutoKillConn:Disconnect()
+        bhAutoKillConn = nil
+    end
+end
+local function bhInvisible(v)
+    state.invisible = v
+    local c = getChar()
+    if c then
+        for _, p in ipairs(c:GetDescendants()) do
+            if p:IsA("BasePart") then
+                p.Transparency = v and 1 or 0
+                p.CanCollide = not v
+            end
+        end
+    end
+end
+local function bhGhostMode(v)
+    state.ghostMode = v
+    local c = getChar()
+    if c then
+        for _, p in ipairs(c:GetDescendants()) do
+            if p:IsA("BasePart") then
+                p.CanCollide = not v
+            end
+        end
+    end
+end
+local function bhAutoHeal(v)
+    state.autoHeal = v
+    if v then
+        addConn(RunService.Heartbeat:Connect(function()
+            if state.autoHeal then
+                local h = getHum()
+                if h and h.Health < h.MaxHealth then h.Health = h.MaxHealth end
+            end
+        end))
+    end
+end
+local function bhAutoCollect(v)
+    state.autoCollect = v
+    if v then
+        addConn(RunService.Heartbeat:Connect(function()
+            if state.autoCollect then
+                for _, p in ipairs(Workspace:GetDescendants()) do
+                    if p:IsA("BasePart") and (p.Name:lower():find("money") or p.Name:lower():find("cash")) then
+                        local hrp = getHRP()
+                        if hrp then hrp.CFrame = CFrame.new(p.Position) end
+                        break
+                    end
+                end
+            end
+        end))
+    end
+end
+local function bhAutoDeliver(v)
+    state.autoDeliver = v
+    if v then
+        addConn(RunService.Heartbeat:Connect(function()
+            if state.autoDeliver then
+                for _, p in ipairs(Workspace:GetDescendants()) do
+                    if p:IsA("BasePart") and (p.Name:lower():find("deliver") or p.Name:lower():find("pizza")) then
+                        local hrp = getHRP()
+                        if hrp then hrp.CFrame = CFrame.new(p.Position) end
+                        break
+                    end
+                end
+            end
+        end))
+    end
+end
+local function bhAutoRob(v)
+    state.autoRob = v
+    if v then
+        addConn(RunService.Heartbeat:Connect(function()
+            if state.autoRob then
+                for _, p in ipairs(Workspace:GetDescendants()) do
+                    if p:IsA("BasePart") and (p.Name:lower():find("bank") or p.Name:lower():find("register")) then
+                        local hrp = getHRP()
+                        if hrp then hrp.CFrame = CFrame.new(p.Position) end
+                        break
+                    end
+                end
+            end
+        end))
+    end
+end
+local function bhAutoArrest(v)
+    state.autoArrest = v
+    if v then
+        addConn(RunService.Heartbeat:Connect(function()
+            if state.autoArrest then
+                for _, p in ipairs(Players:GetPlayers()) do
+                    if p ~= LocalPlayer and p.Character then
+                        local hrp = p.Character:FindFirstChild("HumanoidRootPart")
+                        local hum = p.Character:FindFirstChildOfClass("Humanoid")
+                        if hrp and hum and hum.Health > 0 then
+                            local myHrp = getHRP()
+                            if myHrp then
+                                myHrp.CFrame = CFrame.new(hrp.Position)
+                                hum.Health = 0
+                            end
+                        end
+                    end
+                end
+            end
+        end))
+    end
+end
+local function bhAutoEscape(v)
+    state.autoEscape = v
+    if v then
+        addConn(RunService.Heartbeat:Connect(function()
+            if state.autoEscape then
+                for _, p in ipairs(Workspace:GetDescendants()) do
+                    if p:IsA("BasePart") and (p.Name:lower():find("exit") or p.Name:lower():find("escape")) then
+                        local hrp = getHRP()
+                        if hrp then hrp.CFrame = CFrame.new(p.Position) end
+                        break
+                    end
+                end
+            end
+        end))
+    end
+end
+
+-- ========== КОПИРОВАТЬ СКИН ==========
+local function copySkinFromPlayer(targetPlayer)
+    if not targetPlayer or not targetPlayer.Character then return end
+    local myChar = getChar()
+    if not myChar then return end
+
+    for _, part in ipairs(myChar:GetDescendants()) do
+        if part:IsA("BasePart") then
+            local targetPart = targetPlayer.Character:FindFirstChild(part.Name)
+            if targetPart and targetPart:IsA("BasePart") then
+                part.Color = targetPart.Color
+                part.Material = targetPart.Material
+                part.Transparency = targetPart.Transparency
+            end
+        end
+    end
+
+    local myShirt = myChar:FindFirstChildOfClass("Shirt")
+    local tShirt = targetPlayer.Character:FindFirstChildOfClass("Shirt")
+    if tShirt then
+        if myShirt then myShirt:Destroy() end
+        local s = tShirt:Clone()
+        s.Parent = myChar
+    end
+    local myPants = myChar:FindFirstChildOfClass("Pants")
+    local tPants = targetPlayer.Character:FindFirstChildOfClass("Pants")
+    if tPants then
+        if myPants then myPants:Destroy() end
+        local p = tPants:Clone()
+        p.Parent = myChar
+    end
+
+    for _, acc in ipairs(myChar:GetDescendants()) do
+        if acc:IsA("Accessory") then acc:Destroy() end
+    end
+    for _, acc in ipairs(targetPlayer.Character:GetDescendants()) do
+        if acc:IsA("Accessory") then
+            local clone = acc:Clone()
+            clone.Parent = myChar
+        end
+    end
+end
+
+local function openCopySkinMenu()
+    if not gui then return end
+    local menu = Instance.new("Frame")
+    menu.Name = "CopySkinMenu"
+    menu.Size = UDim2.new(0, 240, 0, 280)
+    menu.Position = UDim2.new(0.5, -120, 0.5, -140)
+    menu.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+    menu.BorderSizePixel = 0
+    menu.Active = true
+    menu.Draggable = true
+    menu.Parent = gui
+    local mc = Instance.new("UICorner"); mc.CornerRadius = UDim.new(0, 6); mc.Parent = menu
+    local ms = Instance.new("UIStroke"); ms.Color = Color3.fromRGB(160, 160, 160); ms.Thickness = 1; ms.Parent = menu
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -40, 0, 28)
+    title.Position = UDim2.new(0, 10, 0, 0)
+    title.BackgroundTransparency = 1
+    title.Text = "Копировать скин"
+    title.TextColor3 = Color3.fromRGB(200, 200, 200)
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 12
+    title.Parent = menu
+
+    local closeBtn = Instance.new("TextButton")
+    closeBtn.Size = UDim2.new(0, 22, 0, 22)
+    closeBtn.Position = UDim2.new(1, -28, 0, 3)
+    closeBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+    closeBtn.Text = "✕"
+    closeBtn.TextColor3 = Color3.fromRGB(255, 80, 80)
+    closeBtn.Font = Enum.Font.GothamBold
+    closeBtn.TextSize = 11
+    closeBtn.BorderSizePixel = 0
+    closeBtn.Parent = menu
+    local cbc = Instance.new("UICorner"); cbc.CornerRadius = UDim.new(0, 4); cbc.Parent = closeBtn
+
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.Size = UDim2.new(1, -16, 1, -40)
+    scroll.Position = UDim2.new(0, 8, 0, 32)
+    scroll.BackgroundTransparency = 1
+    scroll.BorderSizePixel = 0
+    scroll.ScrollBarThickness = 4
+    scroll.ScrollBarImageColor3 = Color3.fromRGB(160, 160, 160)
+    scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    scroll.Parent = menu
+
+    local layout = Instance.new("UIListLayout")
+    layout.Padding = UDim.new(0, 4)
+    layout.Parent = scroll
+
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer then
+            local btn = Instance.new("TextButton")
+            btn.Size = UDim2.new(1, -8, 0, 26)
+            btn.BackgroundColor3 = Color3.fromRGB(35, 35, 42)
+            btn.Text = p.Name
+            btn.TextColor3 = Color3.fromRGB(220, 220, 230)
+            btn.Font = Enum.Font.Gotham
+            btn.TextSize = 10
+            btn.BorderSizePixel = 0
+            btn.Parent = scroll
+            local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 4); bc.Parent = btn
+            btn.MouseButton1Click:Connect(function()
+                copySkinFromPlayer(p)
+            end)
+        end
+    end
+
+    closeBtn.MouseButton1Click:Connect(function()
+        menu:Destroy()
+    end)
+end
+
+-- ========== GUI ==========
+local FONT = Enum.Font.GothamBold
+local ACCENT = Color3.fromRGB(200, 200, 200)
+local BG_DARK = Color3.fromRGB(10, 10, 12)
+local BG_PANEL = Color3.fromRGB(20, 20, 24)
+local BG_BTN = Color3.fromRGB(36, 36, 42)
+local BG_ROW = Color3.fromRGB(26, 26, 30)
+local TEXT_COL = Color3.fromRGB(210, 210, 215)
+
+local function createTab(name)
+    local tab = Instance.new("TextButton")
+    tab.Size = UDim2.new(0, 90, 0, 26)
+    tab.BackgroundColor3 = BG_BTN
+    tab.Text = name
+    tab.TextColor3 = TEXT_COL
+    tab.Font = FONT
+    tab.TextSize = 9
+    tab.BorderSizePixel = 0
+    tab.AutoButtonColor = false
+    tab.Parent = tabBar
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 4); c.Parent = tab
+    return tab
+end
+
+local function createButton(parent, text, callback)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, 0, 0, 26)
+    btn.BackgroundColor3 = BG_BTN
+    btn.Text = text
+    btn.TextColor3 = TEXT_COL
+    btn.Font = FONT
+    btn.TextSize = 9
+    btn.BorderSizePixel = 0
+    btn.AutoButtonColor = false
+    btn.Parent = parent
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 4); c.Parent = btn
+    local pad = Instance.new("UIPadding")
+    pad.PaddingLeft = UDim.new(0, 8)
+    pad.PaddingRight = UDim.new(0, 8)
+    pad.Parent = btn
+    btn.MouseButton1Click:Connect(callback)
+    return btn
+end
+
+local function createToggle(parent, text, initial, callback)
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(1, 0, 0, 26)
+    frame.BackgroundColor3 = BG_ROW
+    frame.BorderSizePixel = 0
+    frame.Parent = parent
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 4); c.Parent = frame
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, -70, 1, 0)
+    label.Position = UDim2.new(0, 8, 0, 0)
+    label.BackgroundTransparency = 1
+    label.Text = text
+    label.TextColor3 = TEXT_COL
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Font = FONT
+    label.TextSize = 9
+    label.TextTruncate = Enum.TextTruncate.AtEnd
+    label.Parent = frame
+    local toggle = Instance.new("TextButton")
+    toggle.Size = UDim2.new(0, 46, 0, 18)
+    toggle.Position = UDim2.new(1, -52, 0.5, -9)
+    toggle.BackgroundColor3 = initial and ACCENT or Color3.fromRGB(55, 55, 65)
+    toggle.Text = initial and "ВКЛ" or "ВЫКЛ"
+    toggle.TextColor3 = initial and Color3.fromRGB(20, 20, 20) or Color3.fromRGB(200, 200, 200)
+    toggle.Font = FONT
+    toggle.TextSize = 8
+    toggle.BorderSizePixel = 0
+    toggle.AutoButtonColor = false
+    toggle.Parent = frame
+    local tc = Instance.new("UICorner"); tc.CornerRadius = UDim.new(0, 4); tc.Parent = toggle
+    local st = initial
+    toggle.MouseButton1Click:Connect(function()
+        st = not st
+        toggle.Text = st and "ВКЛ" or "ВЫКЛ"
+        toggle.BackgroundColor3 = st and ACCENT or Color3.fromRGB(55, 55, 65)
+        toggle.TextColor3 = st and Color3.fromRGB(20, 20, 20) or Color3.fromRGB(200, 200, 200)
+        callback(st)
+    end)
+    return frame
+end
+
+local function createSlider(parent, text, min, max, initial, callback)
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(1, 0, 0, 40)
+    frame.BackgroundColor3 = BG_ROW
+    frame.BorderSizePixel = 0
+    frame.Parent = parent
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 4); c.Parent = frame
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, -8, 0, 13)
+    label.Position = UDim2.new(0, 8, 0, 2)
+    label.BackgroundTransparency = 1
+    label.Text = text .. ": " .. tostring(initial)
+    label.TextColor3 = TEXT_COL
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Font = FONT
+    label.TextSize = 9
+    label.TextTruncate = Enum.TextTruncate.AtEnd
+    label.Parent = frame
+    local bar = Instance.new("Frame")
+    bar.Size = UDim2.new(1, -16, 0, 6)
+    bar.Position = UDim2.new(0, 8, 0, 24)
+    bar.BackgroundColor3 = Color3.fromRGB(55, 55, 65)
+    bar.BorderSizePixel = 0
+    bar.Parent = frame
+    local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 3); bc.Parent = bar
+    local fill = Instance.new("Frame")
+    fill.Size = UDim2.new((initial - min) / (max - min), 0, 1, 0)
+    fill.BackgroundColor3 = ACCENT
+    fill.BorderSizePixel = 0
+    fill.Parent = bar
+    local fc = Instance.new("UICorner"); fc.CornerRadius = UDim.new(0, 3); fc.Parent = fill
+    local dragging = false
+    local conn1 = bar.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then dragging = true end
+    end)
+    local conn2 = UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
+    end)
+    local conn3 = UserInputService.InputChanged:Connect(function(input)
+        if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local rel = math.clamp((input.Position.X - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+            local val = math.floor(min + (max - min) * rel)
+            fill.Size = UDim2.new(rel, 0, 1, 0)
+            label.Text = text .. ": " .. tostring(val)
+            callback(val)
+        end
+    end)
+    table.insert(sliderConns, conn1)
+    table.insert(sliderConns, conn2)
+    table.insert(sliderConns, conn3)
+    return frame
+end
+
+local function createGUI()
+    gui = Instance.new("ScreenGui")
+    gui.Name = "WormShadowMegaGUI"
+    gui.ResetOnSpawn = false
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+    main = Instance.new("Frame")
+    main.Name = "Main"
+    main.Size = UDim2.new(0, 500, 0, 400)
+    main.Position = UDim2.new(0.5, -250, 0.5, -200)
+    main.BackgroundColor3 = BG_DARK
+    main.BorderSizePixel = 0
+    main.Active = true
+    main.Draggable = true
+    main.Parent = gui
+    local mc = Instance.new("UICorner"); mc.CornerRadius = UDim.new(0, 7); mc.Parent = main
+    local ms = Instance.new("UIStroke"); ms.Color = ACCENT; ms.Thickness = 1.2; ms.Parent = main
+    local mpad = Instance.new("UIPadding")
+    mpad.PaddingLeft = UDim.new(0, 5)
+    mpad.PaddingRight = UDim.new(0, 5)
+    mpad.PaddingTop = UDim.new(0, 5)
+    mpad.PaddingBottom = UDim.new(0, 5)
+    mpad.Parent = main
+
+    local titleBar = Instance.new("Frame")
+    titleBar.Name = "TitleBar"
+    titleBar.Size = UDim2.new(1, 0, 0, 28)
+    titleBar.BackgroundColor3 = BG_PANEL
+    titleBar.BorderSizePixel = 0
+    titleBar.Parent = main
+    local tc = Instance.new("UICorner"); tc.CornerRadius = UDim.new(0, 4); tc.Parent = titleBar
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -70, 1, 0)
+    title.Position = UDim2.new(0, 8, 0, 0)
+    title.BackgroundTransparency = 1
+    title.Text = "WORM SHADOW  |  MEGA v7"
+    title.TextColor3 = ACCENT
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Font = FONT
+    title.TextSize = 11
+    title.TextTruncate = Enum.TextTruncate.AtEnd
+    title.Parent = titleBar
+
+    local minimize = Instance.new("TextButton")
+    minimize.Size = UDim2.new(0, 22, 0, 20)
+    minimize.Position = UDim2.new(1, -52, 0, 4)
+    minimize.BackgroundColor3 = BG_BTN
+    minimize.Text = "—"
+    minimize.TextColor3 = Color3.fromRGB(255, 200, 0)
+    minimize.Font = FONT
+    minimize.TextSize = 14
+    minimize.BorderSizePixel = 0
+    minimize.AutoButtonColor = false
+    minimize.Parent = titleBar
+    local minc = Instance.new("UICorner"); minc.CornerRadius = UDim.new(0, 4); minc.Parent = minimize
+
+    local close = Instance.new("TextButton")
+    close.Size = UDim2.new(0, 22, 0, 20)
+    close.Position = UDim2.new(1, -28, 0, 4)
+    close.BackgroundColor3 = BG_BTN
+    close.Text = "✕"
+    close.TextColor3 = Color3.fromRGB(255, 80, 80)
+    close.Font = FONT
+    close.TextSize = 12
+    close.BorderSizePixel = 0
+    close.AutoButtonColor = false
+    close.Parent = titleBar
+    local cc = Instance.new("UICorner"); cc.CornerRadius = UDim.new(0, 4); cc.Parent = close
+
+    tabBar = Instance.new("ScrollingFrame")
+    tabBar.Name = "TabBar"
+    tabBar.Size = UDim2.new(1, 0, 0, 28)
+    tabBar.Position = UDim2.new(0, 0, 0, 32)
+    tabBar.BackgroundTransparency = 1
+    tabBar.BorderSizePixel = 0
+    tabBar.ScrollBarThickness = 2
+    tabBar.ScrollBarImageColor3 = ACCENT
+    tabBar.CanvasSize = UDim2.new(0, 0, 0, 0)
+    tabBar.AutomaticCanvasSize = Enum.AutomaticSize.X
+    tabBar.ScrollingDirection = Enum.ScrollingDirection.X
+    tabBar.Parent = main
+    local tabList = Instance.new("UIListLayout")
+    tabList.FillDirection = Enum.FillDirection.Horizontal
+    tabList.Padding = UDim.new(0, 2)
+    tabList.SortOrder = Enum.SortOrder.LayoutOrder
+    tabList.Parent = tabBar
+
+    content = Instance.new("Frame")
+    content.Name = "Content"
+    content.Size = UDim2.new(1, 0, 1, -78)
+    content.Position = UDim2.new(0, 0, 0, 64)
+    content.BackgroundColor3 = BG_PANEL
+    content.BorderSizePixel = 0
+    content.Parent = main
+    local conc = Instance.new("UICorner"); conc.CornerRadius = UDim.new(0, 4); conc.Parent = content
+
+    scroll = Instance.new("ScrollingFrame")
+    scroll.Name = "Scroll"
+    scroll.Size = UDim2.new(1, -6, 1, -6)
+    scroll.Position = UDim2.new(0, 3, 0, 3)
+    scroll.BackgroundTransparency = 1
+    scroll.BorderSizePixel = 0
+    scroll.ScrollBarThickness = 3
+    scroll.ScrollBarImageColor3 = ACCENT
+    scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    scroll.ScrollingDirection = Enum.ScrollingDirection.Y
+    scroll.Parent = content
+
+    local function switchTab(name)
+        for _, c in pairs(tabContents) do c.Visible = false end
+        if tabContents[name] then tabContents[name].Visible = true end
+        activeTab = name
+    end
+
+    local function makeTab(name)
+        local btn = createTab(name)
+        local frame = Instance.new("Frame")
+        frame.Name = "Tab_" .. name
+        frame.Size = UDim2.new(1, -6, 0, 0)
+        frame.BackgroundTransparency = 1
+        frame.Visible = false
+        frame.AutomaticSize = Enum.AutomaticSize.Y
+        frame.Parent = scroll
+        local l = Instance.new("UIListLayout")
+        l.Padding = UDim.new(0, 3)
+        l.SortOrder = Enum.SortOrder.LayoutOrder
+        l.Parent = frame
+        tabContents[name] = frame
+        btn.MouseButton1Click:Connect(function() switchTab(name) end)
+        return frame
+    end
+
+    -- ===== УНИВЕРСАЛЬНЫЕ =====
+    local tUni = makeTab("Универсальные")
+    createToggle(tUni, "ESP", state.esp, toggleESP)
+    createToggle(tUni, "Аимбот", state.aimbot, toggleAimbot)
+    createToggle(tUni, "Полёт", state.fly, toggleFly)
+    createToggle(tUni, "Noclip", state.noclip, toggleNoclip)
+    createToggle(tUni, "Скорость", state.speed, toggleSpeed)
+    createToggle(tUni, "Прыжок", state.jump, toggleJump)
+    createToggle(tUni, "Беск. прыжок", state.infJump, toggleInfJump)
+    createToggle(tUni, "Бессмертие", state.godmode, toggleGod)
+    createToggle(tUni, "Яркость", state.fullbright, toggleFullbright)
+    createToggle(tUni, "Без тумана", state.noFog, toggleNoFog)
+    createToggle(tUni, "Дальний удар", state.reach, toggleReach)
+    createToggle(tUni, "Анти-АФК", state.antiAfk, toggleAntiAfk)
+    createToggle(tUni, "Xray", state.xray, toggleXray)
+    createToggle(tUni, "Убийство кликом", state.killOnClick, toggleKillOnClick)
+    createButton(tUni, "Убить всех", killAll)
+    createButton(tUni, "Телепорт всех", tpAll)
+    createSlider(tUni, "Скорость", 16, 500, state.speedValue, function(v) state.speedValue = v end)
+    createSlider(tUni, "Прыжок", 50, 500, state.jumpValue, function(v) state.jumpValue = v end)
+    createSlider(tUni, "Скор. полёта", 10, 500, state.flySpeed, function(v) state.flySpeed = v end)
+    createSlider(tUni, "Дальний удар", 1, 100, state.reachValue, function(v) state.reachValue = v end)
+    createSlider(tUni, "Плавность аима", 0.01, 1, state.aimbotSmooth, function(v) state.aimbotSmooth = v end)
+    createSlider(tUni, "FOV аимбота", 20, 400, state.aimbotFOV, function(v) state.aimbotFOV = v end)
+    createSlider(tUni, "ESP Красный", 0, 255, 160, function(v) state.espColor = Color3.fromRGB(v, state.espColor.G, state.espColor.B); updateESP() end)
+    createSlider(tUni, "ESP Зелёный", 0, 255, 160, function(v) state.espColor = Color3.fromRGB(state.espColor.R, v, state.espColor.B); updateESP() end)
+    createSlider(tUni, "ESP Синий", 0, 255, 160, function(v) state.espColor = Color3.fromRGB(state.espColor.R, state.espColor.G, v); updateESP() end)
+
+    -- ===== MM2 =====
+    local tMM2 = makeTab("MM2")
+    createButton(tMM2, "Убить всех", mm2KillAll)
+    createButton(tMM2, "ТП к оружию", mm2TPGun)
+    createButton(tMM2, "ТП к ножу", mm2TPGun)
+    createToggle(tMM2, "Автофарм", state.autoFarmMM2, mm2AutoFarm)
+    createToggle(tMM2, "Аимбот", state.aimbot, toggleAimbot)
+    createToggle(tMM2, "ESP", state.esp, toggleESP)
+    createToggle(tMM2, "Полёт", state.fly, toggleFly)
+    createToggle(tMM2, "Noclip", state.noclip, toggleNoclip)
+    createToggle(tMM2, "Скорость", state.speed, toggleSpeed)
+    createToggle(tMM2, "Бессмертие", state.godmode, toggleGod)
+
+    -- ===== Tower of Hell =====
+    local tToH = makeTab("ToH")
+    createButton(tToH, "ТП к финишу", tohSkip)
+    createToggle(tToH, "Автопобеда", state.autoWin, tohAutoWin)
+    createToggle(tToH, "Полёт", state.fly, toggleFly)
+    createToggle(tToH, "Noclip", state.noclip, toggleNoclip)
+    createToggle(tToH, "Беск. прыжок", state.infJump, toggleInfJump)
+    createToggle(tToH, "Скорость", state.speed, toggleSpeed)
+    createSlider(tToH, "Скорость", 16, 500, state.speedValue, function(v) state.speedValue = v end)
+    createSlider(tToH, "Прыжок", 50, 500, state.jumpValue, function(v) state.jumpValue = v end)
+    createSlider(tToH, "Скор. полёта", 10, 500, state.flySpeed, function(v) state.flySpeed = v end)
+
+    -- ===== Jailbreak =====
+    local tJB = makeTab("Jailbreak")
+    createButton(tJB, "ТП к полиции", jbTPPolice)
+    createButton(tJB, "ТП к банку", jbTPBank)
+    createToggle(tJB, "Автофарм", state.autoFarmJB, jbAutoFarm)
+    createToggle(tJB, "Полёт", state.fly, toggleFly)
+    createToggle(tJB, "Noclip", state.noclip, toggleNoclip)
+    createToggle(tJB, "Скорость", state.speed, toggleSpeed)
+    createToggle(tJB, "Бессмертие", state.godmode, toggleGod)
+    createToggle(tJB, "ESP", state.esp, toggleESP)
+    createToggle(tJB, "Аимбот", state.aimbot, toggleAimbot)
+
+    -- ===== Adopt Me =====
+    local tAM = makeTab("Adopt Me")
+    createButton(tAM, "ТП к питомцу", adoptTPPet)
+    createToggle(tAM, "Автофарм", state.autoFarmAdopt, adoptAutoFarm)
+    createToggle(tAM, "Полёт", state.fly, toggleFly)
+    createToggle(tAM, "Noclip", state.noclip, toggleNoclip)
+    createToggle(tAM, "Скорость", state.speed, toggleSpeed)
+    createToggle(tAM, "Бессмертие", state.godmode, toggleGod)
+
+    -- ===== Blox Fruits =====
+    local tBF = makeTab("Blox Fruits")
+    createButton(tBF, "ТП к острову", bfTPIsland)
+    createToggle(tBF, "Автофарм", state.autoFarmBF, bfAutoFarm)
+    createToggle(tBF, "Полёт", state.fly, toggleFly)
+    createToggle(tBF, "Noclip", state.noclip, toggleNoclip)
+    createToggle(tBF, "Скорость", state.speed, toggleSpeed)
+    createToggle(tBF, "Бессмертие", state.godmode, toggleGod)
+    createToggle(tBF, "ESP", state.esp, toggleESP)
+    createToggle(tBF, "Аимбот", state.aimbot, toggleAimbot)
+
+    -- ===== Arsenal =====
+    local tArs = makeTab("Arsenal")
+    createToggle(tArs, "Аимбот", state.aimbot, toggleAimbot)
+    createButton(tArs, "Убить всех", killAll)
+    createToggle(tArs, "ESP", state.esp, toggleESP)
+    createToggle(tArs, "Полёт", state.fly, toggleFly)
+    createToggle(tArs, "Noclip", state.noclip, toggleNoclip)
+    createToggle(tArs, "Скорость", state.speed, toggleSpeed)
+    createToggle(tArs, "Бессмертие", state.godmode, toggleGod)
+
+    -- ===== Piggy =====
+    local tPig = makeTab("Piggy")
+    createButton(tPig, "ТП к выходу", piggyTPExit)
+    createToggle(tPig, "Полёт", state.fly, toggleFly)
+    createToggle(tPig, "Noclip", state.noclip, toggleNoclip)
+    createToggle(tPig, "Скорость", state.speed, toggleSpeed)
+    createToggle(tPig, "Бессмертие", state.godmode, toggleGod)
+    createToggle(tPig, "ESP", state.esp, toggleESP)
+
+    -- ===== Doors =====
+    local tDoors = makeTab("Doors")
+    createButton(tDoors, "ТП к двери", doorsTPExit)
+    createToggle(tDoors, "Полёт", state.fly, toggleFly)
+    createToggle(tDoors, "Noclip", state.noclip, toggleNoclip)
+    createToggle(tDoors, "Скорость", state.speed, toggleSpeed)
+    createToggle(tDoors, "Бессмертие", state.godmode, toggleGod)
+    createToggle(tDoors, "ESP", state.esp, toggleESP)
+
+    -- ===== Brookhaven =====
+    local tBH = makeTab("Brookhaven")
+    createButton(tBH, "ТП к дому", bhTPHouse)
+    createButton(tBH, "ТП к VIP", bhTPVIP)
+    createButton(tBH, "ТП к банку", bhTPBank)
+    createButton(tBH, "ТП к магазину", bhTPStore)
+    createButton(tBH, "Копировать скин", openCopySkinMenu)
+    createToggle(tBH, "Проход в забан. дома", state.bypassDoors, toggleBypassDoors)
+    createToggle(tBH, "Убийство кликом", state.killOnClick, toggleKillOnClick)
+    createToggle(tBH, "Автофарм", state.autoFarmBH, bhAutoFarm)
+    createToggle(tBH, "Авто-убийство", state.autoKillBH, bhAutoKill)
+    createToggle(tBH, "Невидимость", state.invisible, bhInvisible)
+    createToggle(tBH, "Режим призрака", state.ghostMode, bhGhostMode)
+    createToggle(tBH, "Авто-лечение", state.autoHeal, bhAutoHeal)
+    createToggle(tBH, "Авто-сбор", state.autoCollect, bhAutoCollect)
+    createToggle(tBH, "Авто-доставка", state.autoDeliver, bhAutoDeliver)
+    createToggle(tBH, "Авто-ограбление", state.autoRob, bhAutoRob)
+    createToggle(tBH, "Авто-арест", state.autoArrest, bhAutoArrest)
+    createToggle(tBH, "Авто-побег", state.autoEscape, bhAutoEscape)
+    createToggle(tBH, "Полёт", state.fly, toggleFly)
+    createToggle(tBH, "Noclip", state.noclip, toggleNoclip)
+    createToggle(tBH, "Скорость", state.speed, toggleSpeed)
+    createToggle(tBH, "Бессмертие", state.godmode, toggleGod)
+    createToggle(tBH, "ESP", state.esp, toggleESP)
+    createToggle(tBH, "Аимбот", state.aimbot, toggleAimbot)
+
+    -- ===== Визуал =====
+    local tVis = makeTab("Визуал")
+    createToggle(tVis, "Яркость", state.fullbright, toggleFullbright)
+    createToggle(tVis, "Без тумана", state.noFog, toggleNoFog)
+    createToggle(tVis, "Xray", state.xray, toggleXray)
+    createToggle(tVis, "ESP", state.esp, toggleESP)
+    createSlider(tVis, "ESP Красный", 0, 255, 160, function(v) state.espColor = Color3.fromRGB(v, state.espColor.G, state.espColor.B); updateESP() end)
+    createSlider(tVis, "ESP Зелёный", 0, 255, 160, function(v) state.espColor = Color3.fromRGB(state.espColor.R, v, state.espColor.B); updateESP() end)
+    createSlider(tVis, "ESP Синий", 0, 255, 160, function(v) state.espColor = Color3.fromRGB(state.espColor.R, state.espColor.G, v); updateESP() end)
+
+    -- Подпись
+    local footer = Instance.new("TextLabel")
+    footer.Size = UDim2.new(1, 0, 0, 14)
+    footer.Position = UDim2.new(0, 0, 1, -14)
+    footer.BackgroundTransparency = 1
+    footer.Text = "by @poccu52 telegram"
+    footer.TextColor3 = Color3.fromRGB(120, 120, 130)
+    footer.TextTransparency = 0.4
+    footer.Font = Enum.Font.Gotham
+    footer.TextSize = 9
+    footer.TextXAlignment = Enum.TextXAlignment.Center
+    footer.Parent = main
+
+    local minimized = false
+    minimize.MouseButton1Click:Connect(function()
+        minimized = not minimized
+        if minimized then
+            content.Visible = false
+            tabBar.Visible = false
+            footer.Visible = false
+            main.Size = UDim2.new(0, 500, 0, 40)
+            minimize.Text = "+"
+        else
+            content.Visible = true
+            tabBar.Visible = true
+            footer.Visible = true
+            main.Size = UDim2.new(0, 500, 0, 400)
+            minimize.Text = "—"
+        end
+    end)
+
+    close.MouseButton1Click:Connect(function()
+        if not gui then return end
+        toggleESP(false)
+        toggleAimbot(false)
+        toggleFly(false)
+        toggleNoclip(false)
+        toggleSpeed(false)
+        toggleAntiAfk(false)
+        toggleKillOnClick(false)
+        toggleBypassDoors(false)
+        clearConns()
+        for _, c in ipairs(sliderConns) do if c then c:Disconnect() end end
+        sliderConns = {}
+        gui:Destroy()
+        gui = nil
+    end)
+
+    switchTab("Универсальные")
+end
+
+-- ========== ЗАПУСК ==========
+createGUI()
+
+вот неполный
+-- worm shadow MEGA GUI v8
+-- 15 игр + универсальные
+-- ESP с цветом команды, аимбот с белым кружком
+-- by @poccu52 telegram
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+
+-- ========== СОСТОЯНИЕ ==========
+local state = {
+    esp = false, aimbot = false, fly = false, noclip = false,
+    speed = false, jump = false, infJump = false, godmode = false,
+    fullbright = false, noFog = false, autoWin = false,
+    antiAFK = false, autoFarmMM2 = false, autoFarmBF = false,
+    reach = false, xray = false, killOnClick = false,
+    bypassDoors = false, autoFarmBH = false, autoKillBH = false,
+    invisible = false, ghostMode = false, autoHeal = false,
+    autoCollect = false, autoDeliver = false, autoRob = false,
+    autoArrest = false, autoEscape = false,
+    speedValue = 50, jumpValue = 100, reachValue = 25, flySpeed = 50,
+    aimbotSmooth = 0.15, espColor = Color3.fromRGB(160, 160, 160),
+    aimbotFOV = 120,
+    autoFarmJB = false, autoFarmAdopt = false,
+    autoFarmPiggy = false, autoFarmDoors = false,
+    autoFarmShoot = false, autoAimShoot = false,
+}
+
+local gui, main, content, tabBar, scroll
+local tabContents = {}
+local activeTab = nil
+local connections = {}
+local highlights = {}
+local trackedPlayers = {}
+local sliderConns = {}
+local espPlayerAddedConn = nil
+local bypassConn = nil
+local killClickConn = nil
+local bhFarmConn = nil
+local bhAutoKillConn = nil
+local aimbotConn = nil
+local aimbotKey1 = nil
+local aimbotKey2 = nil
+local aimbotKeyDown = false
+local aimbotCircle = nil
+
+-- ========== ХЕЛПЕРЫ ==========
+local function addConn(c) table.insert(connections, c); return c end
+
+local function clearConns()
+    for _, c in ipairs(connections) do
+        if c then c:Disconnect() end
+    end
+    connections = {}
+    for k, c in pairs(connections) do
+        if type(k) == "string" and c and c.Disconnect then
+            c:Disconnect()
+        end
+    end
+    espPlayerAddedConn = nil
+    bypassConn = nil
+    killClickConn = nil
+    bhFarmConn = nil
+    bhAutoKillConn = nil
+    aimbotConn = nil
+    aimbotKey1 = nil
+    aimbotKey2 = nil
+    aimbotKeyDown = false
+end
+
+local function getChar() return LocalPlayer.Character end
+local function getHRP() local c = getChar(); return c and c:FindFirstChild("HumanoidRootPart") end
+local function getHum() local c = getChar(); return c and c:FindFirstChildOfClass("Humanoid") end
+
+local function isEnemy(player)
+    if player == LocalPlayer then return false end
+    if not player.Character then return false end
+    local hum = player.Character:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then return false end
+    if LocalPlayer.Team and player.Team then
+        return LocalPlayer.Team ~= player.Team
+    end
+    return true
+end
+
+-- ========== ЦВЕТ КОМАНДЫ ==========
+local TEAM_COLORS = {
+    [1] = Color3.fromRGB(0, 255, 100),
+    [2] = Color3.fromRGB(255, 50, 50),
+}
+local DEFAULT_TEAM_COLOR = Color3.fromRGB(160, 160, 160)
+
+local function getTeamColor(player)
+    local team = player.Team
+    if team then
+        local name = team.Name:lower()
+        if name == "green" or name == "зел" or name:find("green", 1, true) or name:find("зел", 1, true) then
+            return TEAM_COLORS[1]
+        elseif name == "red" or name == "крас" or name:find("red", 1, true) or name:find("крас", 1, true) then
+            return TEAM_COLORS[2]
+        end
+    end
+    if team and team.TeamColor then
+        local c = team.TeamColor.Color
+        if c.R > c.G and c.R > c.B then
+            return TEAM_COLORS[2]
+        elseif c.G > c.R and c.G > c.B then
+            return TEAM_COLORS[1]
+        end
+    end
+    return DEFAULT_TEAM_COLOR
+end
+
+-- ========== ESP С ЦВЕТОМ КОМАНДЫ ==========
+local function removeESPForPlayer(player)
+    local data = trackedPlayers[player]
+    if not data then return end
+    if data.healthConn then data.healthConn:Disconnect() end
+    if data.charConn then data.charConn:Disconnect() end
+    if data.highlight then data.highlight:Destroy() end
+    if data.billboard then data.billboard:Destroy() end
+    trackedPlayers[player] = nil
+end
+
+local function addESPForCharacter(player, char)
+    if not state.esp then return end
+    if player == LocalPlayer then return end
+    if not char then return end
+
+    if trackedPlayers[player] then
+        removeESPForPlayer(player)
+    end
+
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    local humanoid = char:FindFirstChild("Humanoid")
+    if not hrp or not humanoid then return end
+
+    local teamColor = getTeamColor(player)
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "DeltaESP_" .. player.Name
+    highlight.Adornee = char
+    highlight.FillColor = teamColor
+    highlight.OutlineColor = teamColor
+    highlight.FillTransparency = 0.65
+    highlight.OutlineTransparency = 0
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Parent = char
+
+    local billboard = Instance.new("BillboardGui")
+    billboard.Name = "DeltaESPInfo_" .. player.Name
+    billboard.Size = UDim2.new(0, 50, 0, 16)
+    billboard.StudsOffset = Vector3.new(0, 2.5, 0)
+    billboard.AlwaysOnTop = true
+    billboard.Parent = hrp
+
+    local healthLabel = Instance.new("TextLabel")
+    healthLabel.Size = UDim2.new(1, 0, 1, 0)
+    healthLabel.BackgroundTransparency = 1
+    healthLabel.Text = tostring(math.floor(humanoid.Health))
+    healthLabel.TextColor3 = teamColor
+    healthLabel.TextStrokeTransparency = 0
+    healthLabel.TextScaled = true
+    healthLabel.Font = Enum.Font.GothamBold
+    healthLabel.Parent = billboard
+
+    local data = {
+        highlight = highlight,
+        billboard = billboard,
+        healthConn = nil,
+        charConn = nil,
+    }
+    trackedPlayers[player] = data
+
+    local function onHealthChanged(hp)
+        if hp <= 0 then
+            removeESPForPlayer(player)
+            return
+        end
+        healthLabel.Text = tostring(math.floor(hp))
+    end
+
+    data.healthConn = humanoid.HealthChanged:Connect(onHealthChanged)
+
+    if humanoid.Health <= 0 then
+        removeESPForPlayer(player)
+        return
+    end
+
+    data.charConn = player.CharacterAdded:Connect(function(newChar)
+        task.wait(0.3)
+        if state.esp then
+            addESPForCharacter(player, newChar)
+        end
+    end)
+end
+
+local function attachPlayer(player)
+    if player == LocalPlayer then return end
+    if trackedPlayers[player] then return end
+
+    if player.Character then
+        task.wait(0.3)
+        if state.esp then
+            addESPForCharacter(player, player.Character)
+        end
+    end
+
+    if not trackedPlayers[player] then
+        local charConn = player.CharacterAdded:Connect(function(char)
+            task.wait(0.3)
+            if state.esp then
+                addESPForCharacter(player, char)
+            end
+        end)
+        trackedPlayers[player] = { charConn = charConn }
+    end
+end
+
+local function toggleESP(v)
+    state.esp = v
+    if v then
+        for _, p in ipairs(Players:GetPlayers()) do
+            attachPlayer(p)
+        end
+        if not espPlayerAddedConn then
+            espPlayerAddedConn = addConn(Players.PlayerAdded:Connect(function(player)
+                attachPlayer(player)
+            end))
+        end
+    else
+        if espPlayerAddedConn then
+            espPlayerAddedConn:Disconnect()
+            espPlayerAddedConn = nil
+        end
+        for player, data in pairs(trackedPlayers) do
+            if data.healthConn then data.healthConn:Disconnect() end
+            if data.charConn then data.charConn:Disconnect() end
+            if data.highlight then data.highlight:Destroy() end
+            if data.billboard then data.billboard:Destroy() end
+        end
+        trackedPlayers = {}
+        highlights = {}
+    end
+end
+
+-- ========== АИМБОТ ==========
+local function createAimbotCircle()
+    if aimbotCircle then aimbotCircle:Destroy() end
+    aimbotCircle = Instance.new("Frame")
+    aimbotCircle.Name = "AimbotCircle"
+    aimbotCircle.Size = UDim2.new(0, 6, 0, 6)
+    aimbotCircle.Position = UDim2.new(0.5, -3, 0.5, -3)
+    aimbotCircle.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    aimbotCircle.BackgroundTransparency = 0.2
+    aimbotCircle.BorderSizePixel = 0
+    aimbotCircle.ZIndex = 999
+    aimbotCircle.Parent = gui
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(1, 0)
+    c.Parent = aimbotCircle
+    return aimbotCircle
+end
+
+local function getNearestVisibleEnemy()
+    local nearest, best = nil, math.huge
+    local myHRP = getHRP()
+    if not myHRP then return nil end
+    local myPos = myHRP.Position
+    local center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+
+    for _, p in ipairs(Players:GetPlayers()) do
+        if isEnemy(p) then
+            local hrp = p.Character:FindFirstChild("HumanoidRootPart")
+            local hum = p.Character:FindFirstChildOfClass("Humanoid")
+            if hrp and hum and hum.Health > 0 then
+                local params = RaycastParams.new()
+                params.FilterType = Enum.RaycastFilterType.Exclude
+                params.FilterDescendantsInstances = { getChar(), p.Character }
+                local dir = hrp.Position - myPos
+                local ray = Workspace:Raycast(myPos, dir, params)
+                if ray == nil then
+                    local sp, onScreen = Camera:WorldToScreenPoint(hrp.Position)
+                    if onScreen and sp.Z > 0 then
+                        local screenPos = Vector2.new(sp.X, sp.Y)
+                        local distToCenter = (screenPos - center).Magnitude
+                        if distToCenter <= state.aimbotFOV then
+                            local d = dir.Magnitude
+                            if d < best then
+                                best = d
+                                nearest = hrp
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return nearest
+end
+
+local function aimAt(target)
+    local sp, onScreen = Camera:WorldToScreenPoint(target.Position)
+    if not onScreen or sp.Z <= 0 then return end
+    local c = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
+    local d = (Vector2.new(sp.X, sp.Y) - c) * state.aimbotSmooth
+    local yaw = math.rad(d.X)
+    local pitch = math.rad(-d.Y)
+    local cf = Camera.CFrame
+    Camera.CFrame = CFrame.new(cf.Position) * CFrame.Angles(0, -yaw, 0) * CFrame.Angles(pitch, 0, 0)
+end
+
+local function toggleAimbot(v)
+    state.aimbot = v
+    if v then
+        if not aimbotCircle then createAimbotCircle() end
+        if aimbotCircle then aimbotCircle.Visible = true end
+        if aimbotConn then return end
+        aimbotKey1 = addConn(UserInputService.InputBegan:Connect(function(input, gp)
+            if gp then return end
+            if input.KeyCode == Enum.KeyCode.E then
+                aimbotKeyDown = true
+            end
+        end))
+        aimbotKey2 = addConn(UserInputService.InputEnded:Connect(function(input, gp)
+            if input.KeyCode == Enum.KeyCode.E then
+                aimbotKeyDown = false
+            end
+        end))
+        aimbotConn = addConn(RunService.RenderStepped:Connect(function()
+            if not state.aimbot then return end
+            if not aimbotKeyDown then return end
+            local t = getNearestVisibleEnemy()
+            if t then aimAt(t) end
+        end))
+    else
+        if aimbotConn then aimbotConn:Disconnect(); aimbotConn = nil end
+        if aimbotKey1 then aimbotKey1:Disconnect(); aimbotKey1 = nil end
+        if aimbotKey2 then aimbotKey2:Disconnect(); aimbotKey2 = nil end
+        aimbotKeyDown = false
+        if aimbotCircle then aimbotCircle.Visible = false end
+    end
+end
+
+-- ========== ПОЛЁТ ==========
+local function toggleFly(v)
+    state.fly = v
+    if v then
+        if connections._fly then return end
+        local hrp, hum = getHRP(), getHum()
+        if not hrp or not hum then return end
+        local bv = hrp:FindFirstChild("FlyBV") or Instance.new("BodyVelocity")
+        bv.Name = "FlyBV"
+        bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+        bv.Velocity = Vector3.zero
+        bv.Parent = hrp
+        connections._fly = addConn(RunService.RenderStepped:Connect(function()
+            if not state.fly then bv:Destroy(); return end
+            local dir = Vector3.zero
+            if UserInputService:IsKeyDown(Enum.KeyCode.W) then dir += Camera.CFrame.LookVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.S) then dir -= Camera.CFrame.LookVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.A) then dir -= Camera.CFrame.RightVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.D) then dir += Camera.CFrame.RightVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.new(0,1,0) end
+            if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.new(0,1,0) end
+            bv.Velocity = dir * state.flySpeed
+        end))
+    else
+        local hrp = getHRP()
+        if hrp then local bv = hrp:FindFirstChild("FlyBV"); if bv then bv:Destroy() end end
+        if connections._fly then connections._fly:Disconnect(); connections._fly = nil end
+    end
+end
+
+-- ========== NOCLIP ==========
+local function toggleNoclip(v)
+    state.noclip = v
+    if v then
+        if connections._noclip then return end
+        connections._noclip = addConn(RunService.Stepped:Connect(function()
+            if state.noclip then
+                local c = getChar()
+                if c then
+                    for _, p in ipairs(c:GetDescendants()) do
+                        if p:IsA("BasePart") then p.CanCollide = false end
+                    end
+                end
+            end
+        end))
+    else
+        if connections._noclip then connections._noclip:Disconnect(); connections._noclip = nil end
+        local c = getChar()
+        if c then
+            for _, p in ipairs(c:GetDescendants()) do
+                if p:IsA("BasePart") then p.CanCollide = true end
+            end
+        end
+    end
+end
+
+-- ========== СКОРОСТЬ ==========
+local function toggleSpeed(v)
+    state.speed = v
+    if v then
+        if connections._speed then return end
+        connections._speed = addConn(RunService.Heartbeat:Connect(function()
+            if state.speed then local h = getHum(); if h then h.WalkSpeed = state.speedValue end end
+        end))
+    else
+        if connections._speed then connections._speed:Disconnect(); connections._speed = nil end
+        local h = getHum(); if h then h.WalkSpeed = 16 end
+    end
+end
+
+-- ========== ПРЫЖОК ==========
+local function toggleJump(v)
+    state.jump = v
+    local h = getHum(); if h then h.JumpPower = v and state.jumpValue or 50 end
+end
+
+local function toggleInfJump(v)
+    state.infJump = v
+    if v then
+        if connections._infjump then return end
+        connections._infjump = addConn(UserInputService.JumpRequest:Connect(function()
+            if state.infJump then local h = getHum(); if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end end
+        end))
+    elseif connections._infjump then connections._infjump:Disconnect(); connections._infjump = nil end
+end
+
+-- ========== БЕССМЕРТИЕ ==========
+local function toggleGod(v)
+    state.godmode = v
+    if v then
+        if connections._god then return end
+        connections._god = addConn(RunService.Heartbeat:Connect(function()
+            if state.godmode then local h = getHum(); if h then h.Health = h.MaxHealth end end
+        end))
+    elseif connections._god then connections._god:Disconnect(); connections._god = nil end
+end
+
+-- ========== ЯРКОСТЬ / ТУМАН ==========
+local function toggleFullbright(v)
+    state.fullbright = v
+    Lighting.Brightness = v and 5 or 1
+    Lighting.ClockTime = v and 12 or 14
+    Lighting.Ambient = v and Color3.fromRGB(255,255,255) or Color3.fromRGB(70,70,70)
+end
+
+local function toggleNoFog(v)
+    state.noFog = v
+    Lighting.FogEnd = v and 1e6 or 100
+    Lighting.FogStart = v and 1e6 or 0
+end
+
+-- ========== УБИТЬ ВСЕХ / ТП ВСЕХ ==========
+local function killAll()
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character then
+            local h = p.Character:FindFirstChildOfClass("Humanoid")
+            if h then h.Health = 0 end
+        end
+    end
+end
+
+local function tpAll()
+    local hrp = getHRP(); if not hrp then return end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character then
+            local phrp = p.Character:FindFirstChild("HumanoidRootPart")
+            if phrp then phrp.CFrame = hrp.CFrame end
+        end
+    end
+end
+
+-- ========== ДАЛЬНИЙ УДАР ==========
+local function toggleReach(v)
+    state.reach = v
+    if v then
+        if connections._reach then return end
+        connections._reach = addConn(RunService.Stepped:Connect(function()
+            if state.reach then
+                local c = getChar()
+                if c then
+                    for _, p in ipairs(c:GetDescendants()) do
+                        if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then
+                            p.Size = Vector3.new(state.reachValue, state.reachValue, state.reachValue)
+                        end
+                    end
+                end
+            end
+        end))
+    else
+        if connections._reach then connections._reach:Disconnect(); connections._reach = nil end
+        local c = getChar()
+        if c then
+            for _, p in ipairs(c:GetDescendants()) do
+                if p:IsA("BasePart") then p.Size = Vector3.new(1, 1, 1) end
+            end
+        end
+    end
+end
+
+-- ========== АНТИ-АФК ==========
+local function toggleAntiAfk(v)
+    state.antiAfk = v
+    if v then
+        if connections._afk then return end
+        connections._afk = addConn(LocalPlayer.Idled:Connect(function()
+            local vu = game:GetService("VirtualUser")
+            vu:CaptureController()
+            vu:ClickButton2(Vector2.new())
+        end))
+    elseif connections._afk then connections._afk:Disconnect(); connections._afk = nil end
+end
+
+-- ========== XRAY ==========
+local function toggleXray(v)
+    state.xray = v
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then
+            p.LocalTransparencyModifier = v and 0.9 or 0
+        end
+    end
+end
+
+-- ========== УБИЙСТВО КЛИКОМ ==========
+local function toggleKillOnClick(v)
+    state.killOnClick = v
+    if v then
+        if killClickConn then return end
+        killClickConn = addConn(UserInputService.InputBegan:Connect(function(input, gp)
+            if gp then return end
+            if not state.killOnClick then return end
+            if input.UserInputType == Enum.UserInputType.MouseButton1 then
+                local mouse = LocalPlayer:GetMouse()
+                local target = mouse.Target
+                if target then
+                    local model = target:FindFirstAncestorOfClass("Model")
+                    if model then
+                        local hum = model:FindFirstChildOfClass("Humanoid")
+                        if hum and hum.Health > 0 then
+                            local owner = Players:GetPlayerFromCharacter(model)
+                            if owner and owner ~= LocalPlayer then
+                                hum.Health = 0
+                            end
+                        end
+                    end
+                end
+            end
+        end))
+    elseif killClickConn then
+        killClickConn:Disconnect()
+        killClickConn = nil
+    end
+end
+
+-- ========== ФУНКЦИИ ИГР ==========
+local function mm2KillAll() killAll() end
+local function mm2TPGun()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and (p.Name:lower():find("gun") or p.Name:lower():find("knife")) then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p.Position) end; break
+        end
+    end
+end
+local function mm2AutoFarm(v)
+    state.autoFarmMM2 = v
+    if v then
+        addConn(RunService.Heartbeat:Connect(function()
+            if state.autoFarmMM2 then mm2TPGun() end
+        end))
+    end
+end
+
+local function tohSkip()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and p.Name:lower():find("finish") then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p.Position + Vector3.new(0, 5, 0)) end; break
+        end
+    end
+end
+local function tohAutoWin(v)
+    state.autoWin = v
+    if v then
+        if connections._toh then return end
+        connections._toh = addConn(RunService.Heartbeat:Connect(function()
+            if state.autoWin then tohSkip() end
+        end))
+    elseif connections._toh then connections._toh:Disconnect(); connections._toh = nil end
+end
+
+local function jbTPPolice()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and p.Name:lower():find("police") then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p.Position) end; break
+        end
+    end
+end
+local function jbTPBank()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and p.Name:lower():find("bank") then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p.Position) end; break
+        end
+    end
+end
+local function jbAutoFarm(v)
+    state.autoFarmJB = v
+    if v then
+        addConn(RunService.Heartbeat:Connect(function()
+            if state.autoFarmJB then jbTPBank() end
+        end))
+    end
+end
+
+local function adoptTPPet()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("Model") and p:FindFirstChildOfClass("Humanoid") and p ~= getChar() then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p:GetPivot().Position) end; break
+        end
+    end
+end
+local function adoptAutoFarm(v)
+    state.autoFarmAdopt = v
+    if v then
+        addConn(RunService.Heartbeat:Connect(function()
+            if state.autoFarmAdopt then adoptTPPet() end
+        end))
+    end
+end
+
+local function bfTPIsland()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and p.Name:lower():find("island") then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p.Position) end; break
+        end
+    end
+end
+local function bfAutoFarm(v)
+    state.autoFarmBF = v
+    if v then
+        addConn(RunService.Heartbeat:Connect(function()
+            if state.autoFarmBF then
+                for _, p in ipairs(Workspace:GetDescendants()) do
+                    if p:IsA("Model") and p:FindFirstChildOfClass("Humanoid") and p ~= getChar() then
+                        local hrp = getHRP()
+                        if hrp then hrp.CFrame = CFrame.new(p:GetPivot().Position) end
+                        break
+                    end
+                end
+            end
+        end))
+    end
+end
+
+local function piggyTPExit()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and p.Name:lower():find("exit") then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p.Position) end; break
+        end
+    end
+end
+
+local function doorsTPExit()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and p.Name:lower():find("door") then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p.Position) end; break
+        end
+    end
+end
+
+-- ========== SHOOT ==========
+local function shootTPGun()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and (p.Name:lower():find("gun") or p.Name:lower():find("weapon") or p.Name:lower():find("rifle")) then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p.Position) end; break
+        end
+    end
+end
+local function shootAutoFarm(v)
+    state.autoFarmShoot = v
+    if v then
+        addConn(RunService.Heartbeat:Connect(function()
+            if state.autoFarmShoot then
+                for _, p in ipairs(Players:GetPlayers()) do
+                    if isEnemy(p) then
+                        local hrp = p.Character:FindFirstChild("HumanoidRootPart")
+                        local hum = p.Character:FindFirstChildOfClass("Humanoid")
+                        if hrp and hum and hum.Health > 0 then
+                            local myHrp = getHRP()
+                            if myHrp then
+                                myHrp.CFrame = CFrame.new(hrp.Position)
+                                hum.Health = 0
+                            end
+                        end
+                    end
+                end
+            end
+        end))
+    end
+end
+local function shootAutoAim(v)
+    state.autoAimShoot = v
+    if v then
+        addConn(RunService.RenderStepped:Connect(function()
+            if state.autoAimShoot then
+                local t = getNearestVisibleEnemy()
+                if t then aimAt(t) end
+            end
+        end))
+    end
+end
+
+-- ========== БРУКХЕЙВЕН ==========
+local function bhTPHouse()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and p.Name:lower():find("house") then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p.Position) end; break
+        end
+    end
+end
+local function bhTPVIP()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and (p.Name:lower():find("vip") or p.Name:lower():find("premium")) then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p.Position) end; break
+        end
+    end
+end
+local function bhTPBank()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and p.Name:lower():find("bank") then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p.Position) end; break
+        end
+    end
+end
+local function bhTPStore()
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and (p.Name:lower():find("store") or p.Name:lower():find("shop")) then
+            local hrp = getHRP(); if hrp then hrp.CFrame = CFrame.new(p.Position) end; break
+        end
+    end
+end
+local function toggleBypassDoors(v)
+    state.bypassDoors = v
+    if v then
+        if bypassConn then return end
+        bypassConn = addConn(RunService.Stepped:Connect(function()
+            if state.bypassDoors then
+                for _, p in ipairs(Workspace:GetDescendants()) do
+                    if p:IsA("BasePart") and (p.Name:lower():find("door") or p.Name:lower():find("barrier") or p.Name:lower():find("wall") or p.Name:lower():find("gate")) then
+                        p.CanCollide = false
+                    end
+                end
+            end
+        end))
+    elseif bypassConn then
+        bypassConn:Disconnect()
+        bypassConn = nil
+    end
+end
+local function bhAutoFarm(v)
+    state.autoFarmBH = v
+    if v then
+        if bhFarmConn then return end
+        bhFarmConn = addConn(RunService.Heartbeat:Connect(function()
+            if state.autoFarmBH then
+                for _, p in ipairs(Workspace:GetDescendants()) do
+                    if p:IsA("BasePart") and (p.Name:lower():find("money") or p.Name:lower():find("cash") or p.Name:lower():find("coin")) then
+                        local hrp = getHRP()
+                        if hrp then hrp.CFrame = CFrame.new(p.Position) end
+                        break
+                    end
+                end
+            end
+        end))
+    elseif bhFarmConn then
+        bhFarmConn:Disconnect()
+        bhFarmConn = nil
+    end
+end
+local function bhAutoKill(v)
+    state.autoKillBH = v
+    if v then
+        if bhAutoKillConn then return end
+        bhAutoKillConn = addConn(RunService.Heartbeat:Connect(function()
+            if state.autoKillBH then
+                for _, p in ipairs(Players:GetPlayers()) do
+                    if p ~= LocalPlayer and p.Character then
+                        local hrp = p.Character:FindFirstChild("HumanoidRootPart")
+                        local hum = p.Character:FindFirstChildOfClass("Humanoid")
+                        if hrp and hum and hum.Health > 0 then
+                            local myHrp = getHRP()
+                            if myHrp then
+                                myHrp.CFrame = CFrame.new(hrp.Position)
+                                hum.Health = 0
+                            end
+                        end
+                    end
+                end
+            end
+        end))
+    elseif bhAutoKillConn then
+        bhAutoKillConn:Disconnect()
+        bhAutoKillConn = nil
+    end
+end
+local function bhInvisible(v)
+    state.invisible = v
+    local c = getChar()
+    if c then
+        for _, p in ipairs(c:GetDescendants()) do
+            if p:IsA("BasePart") then
+                p.Transparency = v and 1 or 0
+                p.CanCollide = not v
+            end
+        end
+    end
+end
+local function bhGhostMode(v)
+    state.ghostMode = v
+    local c = getChar()
+    if c then
+        for _, p in ipairs(c:GetDescendants()) do
+            if p:IsA("BasePart") then
+                p.CanCollide = not v
+            end
+        end
+    end
+end
+local function bhAutoHeal(v)
+    state.autoHeal = v
+    if v then
+        addConn(RunService.Heartbeat:Connect(function()
+            if state.autoHeal then
+                local h = getHum()
+                if h and h.Health < h.MaxHealth then h.Health = h.MaxHealth end
+            end
+        end))
+    end
+end
+local function bhAutoCollect(v)
+    state.autoCollect = v
+    if v then
+        addConn(RunService.Heartbeat:Connect(function()
+            if state.autoCollect then
+                for _, p in ipairs(Workspace:GetDescendants()) do
+                    if p:IsA("BasePart") and (p.Name:lower():find("money") or p.Name:lower():find("cash")) then
+                        local hrp = getHRP()
+                        if hrp then hrp.CFrame = CFrame.new(p.Position) end
+                        break
+                    end
+                end
+            end
+        end))
+    end
+end
+local function bhAutoDeliver(v)
+    state.autoDeliver = v
+    if v then
+        addConn(RunService.Heartbeat:Connect(function()
+            if state.autoDeliver then
+                for _, p in ipairs(Workspace:GetDescendants()) do
+                    if p:IsA("BasePart") and (p.Name:lower():find("deliver") or p.Name:lower():find("pizza")) then
+                        local hrp = getHRP()
+                        if hrp then hrp.CFrame = CFrame.new(p.Position) end
+                        break
+                    end
+                end
+            end
+        end))
+    end
+end
+local function bhAutoRob(v)
+    state.autoRob = v
+    if v then
+        addConn(RunService.Heartbeat:Connect(function()
+            if state.autoRob then
+                for _, p in ipairs(Workspace:GetDescendants()) do
+                    if p:IsA("BasePart") and (p.Name:lower():find("bank") or p.Name:lower():find("register")) then
+                        local hrp = getHRP()
+                        if hrp then hrp.CFrame = CFrame.new(p.Position) end
+                        break
+                    end
+                end
+            end
+        end))
+    end
+end
+local function bhAutoArrest(v)
+    state.autoArrest = v
+    if v then
+        addConn(RunService.Heartbeat:Connect(function()
+            if state.autoArrest then
+                for _, p in ipairs(Players:GetPlayers()) do
+                    if p ~= LocalPlayer and p.Character then
+                        local hrp = p.Character:FindFirstChild("HumanoidRootPart")
+                        local hum = p.Character:FindFirstChildOfClass("Humanoid")
+                        if hrp and hum and hum.Health > 0 then
+                            local myHrp = getHRP()
+                            if myHrp then
+                                myHrp.CFrame = CFrame.new(hrp.Position)
+                                hum.Health = 0
+                            end
+                        end
+                    end
+                end
+            end
+        end))
+    end
+end
+local function bhAutoEscape(v)
+    state.autoEscape = v
+    if v then
+        addConn(RunService.Heartbeat:Connect(function()
+            if state.autoEscape then
+                for _, p in ipairs(Workspace:GetDescendants()) do
+                    if p:IsA("BasePart") and (p.Name:lower():find("exit") or p.Name:lower():find("escape")) then
+                        local hrp = getHRP()
+                        if hrp then hrp.CFrame = CFrame.new(p.Position) end
+                        break
+                    end
+                end
+            end
+        end))
+    end
+end
+
+-- ========== КОПИРОВАТЬ СКИН ==========
+local function copySkinFromPlayer(targetPlayer)
+    if not targetPlayer or not targetPlayer.Character then return end
+    local myChar = getChar()
+    if not myChar then return end
+
+    for _, part in ipairs(myChar:GetDescendants()) do
+        if part:IsA("BasePart") then
+            local targetPart = targetPlayer.Character:FindFirstChild(part.Name)
+            if targetPart and targetPart:IsA("BasePart") then
+                part.Color = targetPart.Color
+                part.Material = targetPart.Material
+                part.Transparency = targetPart.Transparency
+            end
+        end
+    end
+
+    local myShirt = myChar:FindFirstChildOfClass("Shirt")
+    local tShirt = targetPlayer.Character:FindFirstChildOfClass("Shirt")
+    if tShirt then
+        if myShirt then myShirt:Destroy() end
+        local s = tShirt:Clone()
+        s.Parent = myChar
+    end
+    local myPants = myChar:FindFirstChildOfClass("Pants")
+    local tPants = targetPlayer.Character:FindFirstChildOfClass("Pants")
+    if tPants then
+        if myPants then myPants:Destroy() end
+        local p = tPants:Clone()
+        p.Parent = myChar
+    end
+
+    for _, acc in ipairs(myChar:GetDescendants()) do
+        if acc:IsA("Accessory") then acc:Destroy() end
+    end
+    for _, acc in ipairs(targetPlayer.Character:GetDescendants()) do
+        if acc:IsA("Accessory") then
+            local clone = acc:Clone()
+            clone.Parent = myChar
+        end
+    end
+end
+
+local function openCopySkinMenu()
+    if not gui then return end
+    local menu = Instance.new("Frame")
+    menu.Name = "CopySkinMenu"
+    menu.Size = UDim2.new(0, 240, 0, 280)
+    menu.Position = UDim2.new(0.5, -120, 0.5, -140)
+    menu.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+    menu.BorderSizePixel = 0
+    menu.Active = true
+    menu.Draggable = true
+    menu.Parent = gui
+    local mc = Instance.new("UICorner"); mc.CornerRadius = UDim.new(0, 6); mc.Parent = menu
+    local ms = Instance.new("UIStroke"); ms.Color = Color3.fromRGB(160, 160, 160); ms.Thickness = 1; ms.Parent = menu
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -40, 0, 28)
+    title.Position = UDim2.new(0, 10, 0, 0)
+    title.BackgroundTransparency = 1
+    title.Text = "Копировать скин"
+    title.TextColor3 = Color3.fromRGB(200, 200, 200)
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 12
+    title.Parent = menu
+
+    local closeBtn = Instance.new("TextButton")
+    closeBtn.Size = UDim2.new(0, 22, 0, 22)
+    closeBtn.Position = UDim2.new(1, -28, 0, 3)
+    closeBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+    closeBtn.Text = "✕"
+    closeBtn.TextColor3 = Color3.fromRGB(255, 80, 80)
+    closeBtn.Font = Enum.Font.GothamBold
+    closeBtn.TextSize = 11
+    closeBtn.BorderSizePixel = 0
+    closeBtn.Parent = menu
+    local cbc = Instance.new("UICorner"); cbc.CornerRadius = UDim.new(0, 4); cbc.Parent = closeBtn
+
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.Size = UDim2.new(1, -16, 1, -40)
+    scroll.Position = UDim2.new(0, 8, 0, 32)
+    scroll.BackgroundTransparency = 1
+    scroll.BorderSizePixel = 0
+    scroll.ScrollBarThickness = 4
+    scroll.ScrollBarImageColor3 = Color3.fromRGB(160, 160, 160)
+    scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    scroll.Parent = menu
+
+    local layout = Instance.new("UIListLayout")
+    layout.Padding = UDim.new(0, 4)
+    layout.Parent = scroll
+
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer then
+            local btn = Instance.new("TextButton")
+            btn.Size = UDim2.new(1, -8, 0, 26)
+            btn.BackgroundColor3 = Color3.fromRGB(35, 35, 42)
+            btn.Text = p.Name
+            btn.TextColor3 = Color3.fromRGB(220, 220, 230)
+            btn.Font = Enum.Font.Gotham
+            btn.TextSize = 10
+            btn.BorderSizePixel = 0
+            btn.Parent = scroll
+            local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 4); bc.Parent = btn
+            btn.MouseButton1Click:Connect(function()
+                copySkinFromPlayer(p)
+            end)
+        end
+    end
+
+    closeBtn.MouseButton1Click:Connect(function()
+        menu:Destroy()
+    end)
+end
+
+-- ========== GUI ==========
+local FONT = Enum.Font.GothamBold
+local ACCENT = Color3.fromRGB(200, 200, 200)
+local BG_DARK = Color3.fromRGB(10, 10, 12)
+local BG_PANEL = Color3.fromRGB(20, 20, 24)
+local BG_BTN = Color3.fromRGB(36, 36, 42)
+local BG_ROW = Color3.fromRGB(26, 26, 30)
+local TEXT_COL = Color3.fromRGB(210, 210, 215)
+
+local function createTab(name)
+    local tab = Instance.new("TextButton")
+    tab.Size = UDim2.new(0, 90, 0, 26)
+    tab.BackgroundColor3 = BG_BTN
+    tab.Text = name
+    tab.TextColor3 = TEXT_COL
+    tab.Font = FONT
+    tab.TextSize = 9
+    tab.BorderSizePixel = 0
+    tab.AutoButtonColor = false
+    tab.Parent = tabBar
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 4); c.Parent = tab
+    return tab
+end
+
+local function createButton(parent, text, callback)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, 0, 0, 26)
+    btn.BackgroundColor3 = BG_BTN
+    btn.Text = text
+    btn.TextColor3 = TEXT_COL
+    btn.Font = FONT
+    btn.TextSize = 9
+    btn.BorderSizePixel = 0
+    btn.AutoButtonColor = false
+    btn.Parent = parent
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 4); c.Parent = btn
+    local pad = Instance.new("UIPadding")
+    pad.PaddingLeft = UDim.new(0, 8)
+    pad.PaddingRight = UDim.new(0, 8)
+    pad.Parent = btn
+    btn.MouseButton1Click:Connect(callback)
+    return btn
+end
+
+local function createToggle(parent, text, initial, callback)
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(1, 0, 0, 26)
+    frame.BackgroundColor3 = BG_ROW
+    frame.BorderSizePixel = 0
+    frame.Parent = parent
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 4); c.Parent = frame
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, -70, 1, 0)
+    label.Position = UDim2.new(0, 8, 0, 0)
+    label.BackgroundTransparency = 1
+    label.Text = text
+    label.TextColor3 = TEXT_COL
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Font = FONT
+    label.TextSize = 9
+    label.TextTruncate = Enum.TextTruncate.AtEnd
+    label.Parent = frame
+    local toggle = Instance.new("TextButton")
+    toggle.Size = UDim2.new(0, 46, 0, 18)
+    toggle.Position = UDim2.new(1, -52, 0.5, -9)
+    toggle.BackgroundColor3 = initial and ACCENT or Color3.fromRGB(55, 55, 65)
+    toggle.Text = initial and "ВКЛ" or "ВЫКЛ"
+    toggle.TextColor3 = initial and Color3.fromRGB(20, 20, 20) or Color3.fromRGB(200, 200, 200)
+    toggle.Font = FONT
+    toggle.TextSize = 8
+    toggle.BorderSizePixel = 0
+    toggle.AutoButtonColor = false
+    toggle.Parent = frame
+    local tc = Instance.new("UICorner"); tc.CornerRadius = UDim.new(0, 4); tc.Parent = toggle
+    local st = initial
+    toggle.MouseButton1Click:Connect(function()
+        st = not st
+        toggle.Text = st and "ВКЛ" or "ВЫКЛ"
+        toggle.BackgroundColor3 = st and ACCENT or Color3.fromRGB(55, 55, 65)
+        toggle.TextColor3 = st and Color3.fromRGB(20, 20, 20) or Color3.fromRGB(200, 200, 200)
+        callback(st)
+    end)
+    return frame
+end
+
+local function createSlider(parent, text, min, max, initial, callback)
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(1, 0, 0, 40)
+    frame.BackgroundColor3 = BG_ROW
+    frame.BorderSizePixel = 0
+    frame.Parent = parent
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 4); c.Parent = frame
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, -8, 0, 13)
+    label.Position = UDim2.new(0, 8, 0, 2)
+    label.BackgroundTransparency = 1
+    label.Text = text .. ": " .. tostring(initial)
+    label.TextColor3 = TEXT_COL
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Font = FONT
+    label.TextSize = 9
+    label.TextTruncate = Enum.TextTruncate.AtEnd
+    label.Parent = frame
+    local bar = Instance.new("Frame")
+    bar.Size = UDim2.new(1, -16, 0, 6)
+    bar.Position = UDim2.new(0, 8, 0, 24)
+    bar.BackgroundColor3 = Color3.fromRGB(55, 55, 65)
+    bar.BorderSizePixel = 0
+    bar.Parent = frame
+    local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 3); bc.Parent = bar
+    local fill = Instance.new("Frame")
+    fill.Size = UDim2.new((initial - min) / (max - min), 0, 1, 0)
+    fill.BackgroundColor3 = ACCENT
+    fill.BorderSizePixel = 0
+    fill.Parent = bar
+    local fc = Instance.new("UICorner"); fc.CornerRadius = UDim.new(0, 3); fc.Parent = fill
+    local dragging = false
+    local conn1 = bar.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then dragging = true end
+    end)
+    local conn2 = UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
+    end)
+    local conn3 = UserInputService.InputChanged:Connect(function(input)
+        if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local rel = math.clamp((input.Position.X - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+            local val = math.floor(min + (max - min) * rel)
+            fill.Size = UDim2.new(rel, 0, 1, 0)
+            label.Text = text .. ": " .. tostring(val)
+            callback(val)
+        end
+    end)
+    table.insert(sliderConns, conn1)
+    table.insert(sliderConns, conn2)
+    table.insert(sliderConns, conn3)
+    return frame
+end
+
+local function createGUI()
+    gui = Instance.new("ScreenGui")
+    gui.Name = "WormShadowMegaGUI"
+    gui.ResetOnSpawn = false
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+    main = Instance.new("Frame")
+    main.Name = "Main"
+    main.Size = UDim2.new(0, 500, 0, 400)
+    main.Position = UDim2.new(0.5, -250, 0.5, -200)
+    main.BackgroundColor3 = BG_DARK
+    main.BorderSizePixel = 0
+    main.Active = true
+    main.Draggable = true
+    main.Parent = gui
+    local mc = Instance.new("UICorner"); mc.CornerRadius = UDim.new(0, 7); mc.Parent = main
+    local ms = Instance.new("UIStroke"); ms.Color = ACCENT; ms.Thickness = 1.2; ms.Parent = main
+    local mpad = Instance.new("UIPadding")
+    mpad.PaddingLeft = UDim.new(0, 5)
+    mpad.PaddingRight = UDim.new(0, 5)
+    mpad.PaddingTop = UDim.new(0, 5)
+    mpad.PaddingBottom = UDim.new(0, 5)
+    mpad.Parent = main
+
+    local titleBar = Instance.new("Frame")
+    titleBar.Name = "TitleBar"
+    titleBar.Size = UDim2.new(1, 0, 0, 28)
+    titleBar.BackgroundColor3 = BG_PANEL
+    titleBar.BorderSizePixel = 0
+    titleBar.Parent = main
+    local tc = Instance.new("UICorner"); tc.CornerRadius = UDim.new(0, 4); tc.Parent = titleBar
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -70, 1, 0)
+    title.Position = UDim2.new(0, 8, 0, 0)
+    title.BackgroundTransparency = 1
+    title.Text = "WORM SHADOW  |  MEGA v8"
+    title.TextColor3 = ACCENT
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Font = FONT
+    title.TextSize = 11
+    title.TextTruncate = Enum.TextTruncate.AtEnd
+    title.Parent = titleBar
+
+    local minimize = Instance.new("TextButton")
+    minimize.Size = UDim2.new(0, 22, 0, 20)
+    minimize.Position = UDim2.new(1, -52, 0, 4)
+    minimize.BackgroundColor3 = BG_BTN
+    minimize.Text = "—"
+    minimize.TextColor3 = Color3.fromRGB(255, 200, 0)
+    minimize.Font = FONT
+    minimize.TextSize = 14
+    minimize.BorderSizePixel = 0
+    minimize.AutoButtonColor = false
+    minimize.Parent = titleBar
+    local minc = Instance.new("UICorner"); minc.CornerRadius = UDim.new(0, 4); minc.Parent = minimize
+
+    local close = Instance.new("TextButton")
+    close.Size = UDim2.new(0, 22, 0, 20)
+    close.Position = UDim2.new(1, -28, 0, 4)
+    close.BackgroundColor3 = BG_BTN
+    close.Text = "✕"
+    close.TextColor3 = Color3.fromRGB(255, 80, 80)
+    close.Font = FONT
+    close.TextSize = 12
+    close.BorderSizePixel = 0
+    close.AutoButtonColor = false
+    close.Parent = titleBar
+    local cc = Instance.new("UICorner"); cc.CornerRadius = UDim.new(0, 4); cc.Parent = close
+
+    tabBar = Instance.new("ScrollingFrame")
+    tabBar.Name = "TabBar"
+    tabBar.Size = UDim2.new(1, 0, 0, 28)
+    tabBar.Position = UDim2.new(0, 0, 0, 32)
+    tabBar.BackgroundTransparency = 1
+    tabBar.BorderSizePixel = 0
+    tabBar.ScrollBarThickness = 2
+    tabBar.ScrollBarImageColor3 = ACCENT
+    tabBar.CanvasSize = UDim2.new(0, 0, 0, 0)
+    tabBar.AutomaticCanvasSize = Enum.AutomaticSize.X
+    tabBar.ScrollingDirection = Enum.ScrollingDirection.X
+    tabBar.Parent = main
+    local tabList = Instance.new("UIListLayout")
+    tabList.FillDirection = Enum.FillDirection.Horizontal
+    tabList.Padding = UDim.new(0, 2)
+    tabList.SortOrder = Enum.SortOrder.LayoutOrder
+    tabList.Parent = tabBar
+
+    content = Instance.new("Frame")
+    content.Name = "Content"
+    content.Size = UDim2.new(1, 0, 1, -78)
+    content.Position = UDim2.new(0, 0, 0, 64)
+    content.BackgroundColor3 = BG_PANEL
+    content.BorderSizePixel = 0
+    content.Parent = main
+    local conc = Instance.new("UICorner"); conc.CornerRadius = UDim.new(0, 4); conc.Parent = content
+
+    scroll = Instance.new("ScrollingFrame")
+    scroll.Name = "Scroll"
+    scroll.Size = UDim2.new(1, -6, 1, -6)
+    scroll.Position = UDim2.new(0, 3, 0, 3)
+    scroll.BackgroundTransparency = 1
+    scroll.BorderSizePixel = 0
+    scroll.ScrollBarThickness = 3
+    scroll.ScrollBarImageColor3 = ACCENT
+    scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    scroll.ScrollingDirection = Enum.ScrollingDirection.Y
+    scroll.Parent = content
+
+    local function switchTab(name)
+        for _, c in pairs(tabContents) do c.Visible = false end
+        if tabContents[name] then tabContents[name].Visible = true end
+        activeTab = name
+    end
+
+    local function makeTab(name)
+        local btn = createTab(name)
+        local frame = Instance.new("Frame")
+        frame.Name = "Tab_" .. name
+        frame.Size = UDim2.new(1, -6, 0, 0)
+        frame.BackgroundTransparency = 1
+        frame.Visible = false
+        frame.AutomaticSize = Enum.AutomaticSize.Y
+        frame.Parent = scroll
+        local l = Instance.new("UIListLayout")
+        l.Padding = UDim.new(0, 3)
+        l.SortOrder = Enum.SortOrder.LayoutOrder
+        l.Parent = frame
+        tabContents[name] = frame
+        btn.MouseButton1Click:Connect(function() switchTab(name) end)
+        return frame
+    end
+
+    -- ===== УНИВЕРСАЛЬНЫЕ =====
+    local tUni = makeTab("Универсальные")
+    createToggle(tUni, "ESP (цвет команды)", state.esp, toggleESP)
+    createToggle(tUni, "Аимбот", state.aimbot, toggleAimbot)
+    createToggle(tUni, "Полёт", state.fly, toggleFly)
+    createToggle(tUni, "Noclip", state.noclip, toggleNoclip)
+    createToggle(tUni, "Скорость", state.speed, toggleSpeed)
+    createToggle(tUni, "Прыжок", state.jump, toggleJump)
+    createToggle(tUni, "Беск. прыжок", state.infJump, toggleInfJump)
+    createToggle(tUni, "Бессмертие", state.godmode, toggleGod)
+    createToggle(tUni, "Яркость", state.fullbright, toggleFullbright)
+    createToggle(tUni, "Без тумана", state.noFog, toggleNoFog)
+    createToggle(tUni, "Дальний удар", state.reach, toggleReach)
+    createToggle(tUni, "Анти-АФК", state.antiAfk, toggleAntiAfk)
+    createToggle(tUni, "Xray", state.xray, toggleXray)
+    createToggle(tUni, "Убийство кликом", state.killOnClick, toggleKillOnClick)
+    createButton(tUni, "Убить всех", killAll)
+    createButton(tUni, "Телепорт всех", tpAll)
+    createSlider(tUni, "Скорость", 16, 500, state.speedValue, function(v) state.speedValue = v end)
+    createSlider(tUni, "Прыжок", 50, 500, state.jumpValue, function(v) state.jumpValue = v end)
+    createSlider(tUni, "Скор. полёта", 10, 500, state.flySpeed, function(v) state.flySpeed = v end)
+    createSlider(tUni, "Дальний удар", 1, 100, state.reachValue, function(v) state.reachValue = v end)
+    createSlider(tUni, "Плавность аима", 0.01, 1, state.aimbotSmooth, function(v) state.aimbotSmooth = v end)
+    createSlider(tUni, "FOV аимбота", 20, 400, state.aimbotFOV, function(v) state.aimbotFOV = v end)
+
+    -- ===== MM2 =====
+    local tMM2 = makeTab("MM2")
+    createButton(tMM2, "Убить всех", mm2KillAll)
+    createButton(tMM2, "ТП к оружию", mm2TPGun)
+    createButton(tMM2, "ТП к ножу", mm2TPGun)
+    createToggle(tMM2, "Автофарм", state.autoFarmMM2, mm2AutoFarm)
+    createToggle(tMM2, "Аимбот", state.aimbot, toggleAimbot)
+    createToggle(tMM2, "ESP", state.esp, toggleESP)
+    createToggle(tMM2, "Полёт", state.fly, toggleFly)
+    createToggle(tMM2, "Noclip", state.noclip, toggleNoclip)
+    createToggle(tMM2, "Скорость", state.speed, toggleSpeed)
+    createToggle(tMM2, "Бессмертие", state.godmode, toggleGod)
+
+    -- ===== Tower of Hell =====
+    local tToH = makeTab("ToH")
+    createButton(tToH, "ТП к финишу", tohSkip)
+    createToggle(tToH, "Автопобеда", state.autoWin, tohAutoWin)
+    createToggle(tToH, "Полёт", state.fly, toggleFly)
+    createToggle(tToH, "Noclip", state.noclip, toggleNoclip)
+    createToggle(tToH, "Беск. прыжок", state.infJump, toggleInfJump)
+    createToggle(tToH, "Скорость", state.speed, toggleSpeed)
+    createSlider(tToH, "Скорость", 16, 500, state.speedValue, function(v) state.speedValue = v end)
+    createSlider(tToH, "Прыжок", 50, 500, state.jumpValue, function(v) state.jumpValue = v end)
+    createSlider(tToH, "Скор. полёта", 10, 500, state.flySpeed, function(v) state.flySpeed = v end)
+
+    -- ===== Jailbreak =====
+    local tJB = makeTab("Jailbreak")
+    createButton(tJB, "ТП к полиции", jbTPPolice)
+    createButton(tJB, "ТП к банку", jbTPBank)
+    createToggle(tJB, "Автофарм", state.autoFarmJB, jbAutoFarm)
+    createToggle(tJB, "Полёт", state.fly, toggleFly)
+    createToggle(tJB, "Noclip", state.noclip, toggleNoclip)
+    createToggle(tJB, "Скорость", state.speed, toggleSpeed)
+    createToggle(tJB, "Бессмертие", state.godmode, toggleGod)
+    createToggle(tJB, "ESP", state.esp, toggleESP)
+    createToggle(tJB, "Аимбот", state.aimbot, toggleAimbot)
+
+    -- ===== Adopt Me =====
+    local tAM = makeTab("Adopt Me")
+    createButton(tAM, "ТП к питомцу", adoptTPPet)
+    createToggle(tAM, "Автофарм", state.autoFarmAdopt, adoptAutoFarm)
+    createToggle(tAM, "Полёт", state.fly, toggleFly)
+    createToggle(tAM, "Noclip", state.noclip, toggleNoclip)
+    createToggle(tAM, "Скорость", state.speed, toggleSpeed)
+    createToggle(tAM, "Бессмертие", state.godmode, toggleGod)
+
+    -- ===== Blox Fruits =====
+    local tBF = makeTab("Blox Fruits")
+    createButton(tBF, "ТП к острову", bfTPIsland)
+    createToggle(tBF, "Автофарм", state.autoFarmBF, bfAutoFarm)
+    createToggle(tBF, "Полёт", state.fly, toggleFly)
+    createToggle(tBF, "Noclip", state.noclip, toggleNoclip)
+    createToggle(tBF, "Скорость", state.speed, toggleSpeed)
+    createToggle(tBF, "Бессмертие", state.godmode, toggleGod)
+    createToggle(tBF, "ESP", state.esp, toggleESP)
+    createToggle(tBF, "Аимбот", state.aimbot, toggleAimbot)
+
+    -- ===== Arsenal =====
+    local tArs = makeTab("Arsenal")
+    createToggle(tArs, "Аимбот", state.aimbot, toggleAimbot)
+    createButton(tArs, "Убить всех", killAll)
+    createToggle(tArs, "ESP", state.esp, toggleESP)
+    createToggle(tArs, "Полёт", state.fly, toggleFly)
+    createToggle(tArs, "Noclip", state.noclip, toggleNoclip)
+    createToggle(tArs, "Скорость", state.speed, toggleSpeed)
+    createToggle(tArs, "Бессмертие", state.godmode, toggleGod)
+
+    -- ===== Piggy =====
+    local tPig = makeTab("Piggy")
+    createButton(tPig, "ТП к выходу", piggyTPExit)
+    createToggle(tPig, "Полёт", state.fly, toggleFly)
+    createToggle(tPig, "Noclip", state.noclip, toggleNoclip)
+    createToggle(tPig, "Скорость", state.speed, toggleSpeed)
+    createToggle(tPig, "Бессмертие", state.godmode, toggleGod)
+    createToggle(tPig, "ESP", state.esp, toggleESP)
+
+    -- ===== Doors =====
+    local tDoors = makeTab("Doors")
+    createButton(tDoors, "ТП к двери", doorsTPExit)
+    createToggle(tDoors, "Полёт", state.fly, toggleFly)
+    createToggle(tDoors, "Noclip", state.noclip, toggleNoclip)
+    createToggle(tDoors, "Скорость", state.speed, toggleSpeed)
+    createToggle(tDoors, "Бессмертие", state.godmode, toggleGod)
+    createToggle(tDoors, "ESP", state.esp, toggleESP)
+
+    -- ===== Shoot =====
+    local tShoot = makeTab("Shoot")
+    createButton(tShoot, "ТП к оружию", shootTPGun)
+    createToggle(tShoot, "Автофарм", state.autoFarmShoot, shootAutoFarm)
+    createToggle(tShoot, "Авто-аим", state.autoAimShoot, shootAutoAim)
+    createToggle(tShoot, "Аимбот", state.aimbot, toggleAimbot)
+    createToggle(tShoot, "ESP", state.esp, toggleESP)
+    createToggle(tShoot, "Убийство кликом", state.killOnClick, toggleKillOnClick)
+    createToggle(tShoot, "Полёт", state.fly, toggleFly)
+    createToggle(tShoot, "Noclip", state.noclip, toggleNoclip)
+    createToggle(tShoot, "Скорость", state.speed, toggleSpeed)
+    createToggle(tShoot, "Бессмертие", state.godmode, toggleGod)
+    createButton(tShoot, "Убить всех", killAll)
+    createButton(tShoot, "Телепорт всех", tpAll)
+
+    -- ===== Brookhaven =====
+    local tBH = makeTab("Brookhaven")
+    createButton(tBH, "ТП к дому", bhTPHouse)
+    createButton(tBH, "ТП к VIP", bhTPVIP)
+    createButton(tBH, "ТП к банку", bhTPBank)
+    createButton(tBH, "ТП к магазину", bhTPStore)
+    createButton(tBH, "Копировать скин", openCopySkinMenu)
+    createToggle(tBH, "Проход в забан. дома", state.bypassDoors, toggleBypassDoors)
+    createToggle(tBH, "Убийство кликом", state.killOnClick, toggleKillOnClick)
+    createToggle(tBH, "Автофарм", state.autoFarmBH, bhAutoFarm)
+    createToggle(tBH, "Авто-убийство", state.autoKillBH, bhAutoKill)
+    createToggle(tBH, "Невидимость", state.invisible, bhInvisible)
+    createToggle(tBH, "Режим призрака", state.ghostMode, bhGhostMode)
+    createToggle(tBH, "Авто-лечение", state.autoHeal, bhAutoHeal)
+    createToggle(tBH, "Авто-сбор", state.autoCollect, bhAutoCollect)
+    createToggle(tBH, "Авто-доставка", state.autoDeliver, bhAutoDeliver)
+    createToggle(tBH, "Авто-ограбление", state.autoRob, bhAutoRob)
+    createToggle(tBH, "Авто-арест", state.autoArrest, bhAutoArrest)
+    createToggle(tBH, "Авто-побег", state.autoEscape, bhAutoEscape)
+    createToggle(tBH, "Полёт", state.f
+
+    допиши его
